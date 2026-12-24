@@ -2,6 +2,22 @@
 >
 > how can you explain/justify the semantic features? what do you think are the core goals of this language’s designer, if you consider it as a work in progress?
 
+**Table of contents**
+
+1. [What is the fundamental problem?](#section-1)
+2. [The situation, rather than the procedure, as the unit of organization](#section-2)
+3. [Why intervals?](#section-3)
+4. [Why a partial order rather than a sequence?](#section-4)
+5. [Why three assertion operators?](#section-5)
+6. [Why matching changes the current context](#section-6)
+7. [Why facts are persistent and state is derived](#section-7)
+8. [Why interaction is a language primitive](#section-8)
+9. [Why exceptions are not conventional exceptions](#section-9)
+10. [Why Spirit Island is such a good research problem](#section-10)
+11. [What I think the designer's core goals are](#section-11)
+12. [The major unresolved design tensions](#section-12)
+13. [My strongest interpretation of the project](#section-13)
+
 **Response from astra-6.3**
 
 I think the most interesting way to understand Turn is to take seriously the distinction, mentioned in the README, between **programming algorithms and programming situations**.
@@ -9,6 +25,8 @@ I think the most interesting way to understand Turn is to take seriously the dis
 If I were reconstructing the designer's intentions from the language itself, I would say that Turn is an attempt to discover what programming would look like if its fundamental subject matter were *what happens, under what circumstances, and with what consequences*, rather than *what operations a machine should perform*.
 
 Spirit Island is an exceptionally good test case for this ambition, but I don't think a board game programming language is the ultimate objective.
+
+<a id="section-1"></a>
 
 ## 1. What is the fundamental problem?
 
@@ -43,6 +61,8 @@ Turn is an attempt to reduce that distance.
 This explains most of its unusual semantic features.
 
 ---
+
+<a id="section-2"></a>
 
 ## 2. The situation, rather than the procedure, as the unit of organization
 
@@ -111,6 +131,8 @@ Turn allows a phenomenon to be described independently of many of its consequenc
 
 ---
 
+<a id="section-3"></a>
+
 ## 3. Why intervals?
 
 The temporal model is probably the most distinctive part of Turn.
@@ -175,6 +197,8 @@ That is a rather ambitious unification.
 
 ---
 
+<a id="section-4"></a>
+
 ## 4. Why a partial order rather than a sequence?
 
 I suspect the designer wants to avoid introducing distinctions that aren't justified by the description of the situation.
@@ -229,6 +253,8 @@ The answer affects what it means to compose descriptions without specifying an e
 
 ---
 
+<a id="section-5"></a>
+
 ## 5. Why three assertion operators?
 
 The distinction between `+`, `^`, and `~` makes considerably more sense if we interpret them as different kinds of statements about the world, rather than different storage operations.
@@ -274,6 +300,8 @@ That permits considerable reuse of the same reasoning machinery.
 I think the designer is searching for a **small set of semantic primitives from which a rich vocabulary of situations can emerge**.
 
 ---
+
+<a id="section-6"></a>
 
 ## 6. Why matching changes the current context
 
@@ -321,6 +349,8 @@ I think the language's relationship to situation semantics is most apparent here
 The same relation can be relevant in different ways depending on *where and when one is standing*.
 
 ---
+
+<a id="section-7"></a>
 
 ## 7. Why facts are persistent and state is derived
 
@@ -406,6 +436,8 @@ It also explains why retroactive assertions are such an important semantic probl
 
 ---
 
+<a id="section-8"></a>
+
 ## 8. Why interaction is a language primitive
 
 I find the choice mechanism particularly interesting.
@@ -467,6 +499,8 @@ Turn treats that sort of interaction as part of the subject matter of a program,
 I suspect this is one reason that the designer considers existing programming languages fundamentally biased toward algorithms.
 
 ---
+
+<a id="section-9"></a>
 
 ## 9. Why exceptions are not conventional exceptions
 
@@ -545,6 +579,8 @@ Those are not merely implementation details. They are questions about the ontolo
 
 ---
 
+<a id="section-10"></a>
+
 ## 10. Why Spirit Island is such a good research problem
 
 I think Spirit Island is doing something quite important for this project.
@@ -581,6 +617,8 @@ That suggests a much stronger criterion of success than simply being able to exe
 That, to me, is one of Turn's most promising design criteria.
 
 ---
+
+<a id="section-11"></a>
 
 ## 11. What I think the designer's core goals are
 
@@ -659,6 +697,8 @@ In that conception, programming is not exclusively a means of producing software
 
 ---
 
+<a id="section-12"></a>
+
 ## 12. The major unresolved design tensions
 
 Considering Turn as a work in progress, I would be reluctant to treat every unusual behavior as a defect. Several of them are manifestations of genuinely difficult competing goals.
@@ -681,6 +721,8 @@ In particular, I would resist optimizing prematurely for resemblance to familiar
 At the same time, I would distinguish unfamiliarity from unpredictability. A new conceptual model can be unfamiliar but internally simple and reliable.
 
 ---
+
+<a id="section-13"></a>
 
 ## 13. My strongest interpretation of the project
 
