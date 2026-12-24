@@ -88,9 +88,8 @@ export function unresolvedMoments(store: Store): number[] {
 // the invariant. Hand-built stores whose moments carry no asserted edges get
 // only the implicit `bot` predecessor, which is the correct order for them.
 //
-// The edge test assumes the asserted order is acyclic. It is not always:
-// the `"old"` strategy never checks, and a body like `a, (+p); +q` leaves a
-// point anchor `(a_r, a_r)` whose next fact asserts `a_r < q_l < a_r`. Cycle
+// The edge test assumes the asserted order is acyclic. Hand-built stores
+// can violate this because the "old" strategy never checks. Cycle
 // members each have an unresolved predecessor (the other), so the edge test
 // excludes them — and everything above them — forever. The edge-based set
 // is always a *subset* of the true frontier (it only ever excludes), so when

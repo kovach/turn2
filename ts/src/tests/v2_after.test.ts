@@ -137,4 +137,18 @@ pin A, pin B, >warmup, ~after A B
   console.log("PASS: '>' is rejected outside matches and episodes");
 }
 
+// 9) A sequence may resume only strictly before its enclosing deadline.
+for (const lattice of [false, true]) {
+  const s = run("~a\na, ^p same\na, ~p inner\na, (p X); +q X\n", lattice);
+  one(s, "q");
+  const q = s.tuples.find((t) => renderTermShallow(s, t.atom.terms[0]!) === "q")!;
+  assert.equal(renderTermShallow(s, q.atom.terms[1]!), "inner");
+  assert(lessThan(s, q.l, one(s, "a").r));
+
+  const point = run("~a\na, (+p); +q\n", lattice);
+  one(point, "p"); // the guard must not suppress the group's own effects
+  assert.equal(rows(point, "q").length, 0);
+}
+console.log("PASS: sequence close rejects point continuations in both order modes");
+
 console.log("ALL v2 after tests passed");

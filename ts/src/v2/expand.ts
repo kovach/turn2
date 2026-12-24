@@ -1066,13 +1066,10 @@ function decomposeBody(
     if (a.tag === "Sub") {
       const inner = decomposeBody(a.body, state, XL, XR);
       if (a.sequence) {
-        // Statically-reduced sequence close — no Max atom. The inner
-        // block ran from (XL, XR); by the running-anchor invariant
-        // `XL <= inner-final-XL <= inner.XR`, so the `Max(XL, inner.XR)`
-        // formerly emitted here always picked `inner.XR`, and its
-        // comparability check could never fail (each lessEq link in the
-        // chain is an order-graph path or a bot/top sentinel, and
-        // `lessThanTok` finds the composition by path concatenation).
+        // Resume at the group's end, but only if there is still room
+        // before the enclosing deadline. Otherwise a fresh emit would
+        // assert XR < start < XR. Earlier emits in the group still stand.
+        state.out.push({ tag: "Le", a: inner.XR, b: XR, strict: true, span: a.span });
         XL = inner.XR;
       }
       // Non-sequence: outer XL/XR unchanged. The inner's atoms produced
