@@ -2,6 +2,8 @@
 >
 > how can you explain/justify the semantic features? what do you think are the core goals of this language’s designer, if you consider it as a work in progress?
 
+<a id="contents"></a>
+
 **Table of contents**
 
 1. [What is the fundamental problem?](#section-1)
@@ -17,6 +19,7 @@
 11. [What I think the designer's core goals are](#section-11)
 12. [The major unresolved design tensions](#section-12)
 13. [My strongest interpretation of the project](#section-13)
+14. [Related work: who gets to change what happens?](#related-work)
 
 **Response from astra-6.3**
 
@@ -749,3 +752,113 @@ That would explain why the project is concerned with natural language semantics,
 The really interesting possibility is not simply that Turn might become a good language in which to implement Spirit Island.
 
 It is that it might become a language in which a person can **express an understanding of something complicated, set that understanding in motion, and learn from what happens.**
+
+---
+
+<a id="related-work"></a>
+
+## 14. Related work: who gets to change what happens?
+
+> **Follow-up prompt**
+>
+> do a web search for related work. some things to look into: sussman additive programming, automated reasoning over time intervals, open authorial principal, situation semantics, basic formal ontology. add findings to doc after this prompt
+
+**Research response from astra-6.3**
+
+[Additive programming](#additive) · [Open authorship](#authorship) · [Intervals](#intervals) · [Situation semantics](#support) · [Basic Formal Ontology](#ontology) · [Ceptre](#ceptre)
+
+The [Disease rule](#section-9) changed how I read the rest of Turn. One author explains when Invaders build. Another can say that in a particular land, on this occasion, something else happens instead. The first author's rule stays intact. The building it would have produced never appears.
+
+That example separates three ideas I treated too casually in the original essay: **adding to a program, adding to a history, and adding to what we can conclude**. Turn can do the first, preserve the second within a run, and still reverse a conclusion we would have reached without the new rule. The following comparisons are with v2; they are not claims about which works influenced its designer.
+
+<a id="additive"></a>
+
+### Additive programming: what can I leave alone?
+
+In [*Software Design for Flexibility*](https://mitpress.mit.edu/9780262045490/software-design-for-flexibility/), Chris Hanson and Gerald Jay Sussman ask how to accommodate unforeseen requirements by adding code rather than revising working definitions. Alexey Radul and Sussman give that idea a concrete computational form in the [propagator model](https://groups.csail.mit.edu/mac/users/gjs/propagators/). Several independent mechanisms can contribute partial information to a shared cell. A new way to find a value can coexist with the old way.
+
+Consider two ways to determine that a land is reachable: by road and by river. Adding the river rule should let us reach more places. But if we want to count reachable lands, a land reached both ways should count once. If we want to count routes, those two derivations matter.
+
+Turn gives the author a place to make this decision. A boolean `#acc` keyed by land records presence. An aggregate can instead count contributions. A useful question to ask at every extension point is **what counts as the same information?** Two proofs of access need not be two destinations, while two independently inflicted points of damage really can add up to two.
+
+<a id="authorship"></a>
+
+### The Open Authorial Principle: what can a later author replace?
+
+Antranig Basman, Clayton Lewis, and Colin Clark propose a stronger test in [*The Open Authorial Principle*](https://doi.org/10.1145/3276954.3276963) ([author PDF](https://ponder.org.uk/papers/onward-2016.pdf)). A later author should be able to add an expression that replaces the effect of an earlier author's expression. Their concern extends beyond maintainability to who can adapt software and which parts they can address.
+
+The distinction is visible in two possible extensions to the game:
+
+- **After a build, record who built.** A new rule can observe `build L` and use `>build L` to act after it ends.
+- **Instead of a build, remove a disease token.** Matching the completed build is too late. Other rules may already have reacted to it.
+
+V2's `{ build L => ~remove-one L disease }` intercepts the proposed tuple before ordinary readers see it. There is no need to undo a city, retract the log entry, and hunt down every consequence of either. This is a particularly direct example of the principle.
+
+It also reveals a limit. Suppose a later author wants to change only the comparison of town and city counts inside one build rule. The exception mechanism addresses an emitted relation in context, not an arbitrary comparison buried in a rule. **Naming an intermediate result gives a future author something to address.** Which decisions deserve names is a language-design question as much as a matter of style.
+
+<a id="intervals"></a>
+
+### Automated interval reasoning: is an order unknown, or unnecessary?
+
+James Allen's [*Maintaining Knowledge about Temporal Intervals*](https://doi.org/10.1145/182.358434) ([PDF](https://cse.unl.edu/~choueiry/Documents/Allen-CACM1983.pdf)) distinguishes thirteen basic relations between proper intervals. A reasoner can retain several possibilities for a pair and eliminate some by composing constraints through a third interval. For example, if damage occurs during an attack and the attack ends before cleanup begins, damage must precede cleanup. No clock readings are needed.
+
+Allen's distinction between *meets* and *overlaps* helps explain a subtlety in Turn. If one episode ends exactly when another starts, their shared boundary can be significant without giving a third episode room to occur inside both. V2 likewise distinguishes observing a point from constructing activity inside a window of positive width.
+
+But the two systems ask different questions. In Allen's setting, two events may have a definite order we haven't discovered. In Turn, two independent rules can introduce starts for which the program has **no reason to choose an order**. Running one rule first on the CPU shouldn't settle that question.
+
+```turn
++p a
++p b
+p X, p Y, +pair X Y
+```
+
+Default v2 produces only the self-pairs. It cannot select a later start from two incomparable starts. The experimental `--lattice` mode can construct a common successor without deciding which came first. This is a third option besides guessing an order and refusing the join: **make the consequence depend on both causes**. That seems especially natural for persistent facts. It would be a mistake to infer from it that any two short-lived episodes overlap.
+
+<a id="support"></a>
+
+### Situation semantics: whose information is complete?
+
+Jon Barwise and John Perry's [*Situations and Attitudes*](https://web.stanford.edu/group/cslipublications/cslipublications/site/1575861933.shtml) develops a semantics of natural language. Keith Devlin's [account of situation theory](https://web.stanford.edu/~kdevlin/Papers/HHL_SituationTheory.pdf) explains the underlying distinction between a situation and the information it supports. A situation can be partial: it may support neither a claim nor its opposite.
+
+There is a surprisingly close programming precedent. Erkan Tın and Varol Akman's [*Situated Nonmonotonic Temporal Reasoning with BABY-SIT*](https://philarchive.org/archive/TINSNT) describes an executable situation-theoretic environment and uses it to model how conclusions about a changing world persist or fail. Here is how I would test that distinction in Turn.
+
+Suppose Alice holds the ace. Bob has not seen it. The dealer knows exactly where it is. All three perspectives coexist at the **same moment**. Narrowing a time interval cannot distinguish them.
+
+In v2, `not seen bob ace` can test the absence of a row in a settled `#acc` relation. It does not establish that Bob knows Alice lacks the ace. The scheduler can finish computing Bob's observations without making Bob omniscient. For a hidden-information game I would represent observations and the actual deal separately, then ask whether an offered choice accidentally reveals something the player could not know. Even the absence of a menu option can give away a card.
+
+<a id="ontology"></a>
+
+### Basic Formal Ontology: what exactly lasts?
+
+[Basic Formal Ontology's formal definitions](https://github.com/BFO-ontology/BFO-2020/blob/master/21838-2/owl/bfo-core.ttl) distinguish **continuants**, such as physical objects that retain identity through change, from **occurrents**, including processes that unfold over time. Its [formal relations](https://github.com/BFO-ontology/BFO-2020) distinguish participating in a process from being part of one.
+
+That vocabulary exposes an ambiguity in my earlier claim that everything in Turn lives on an interval. Consider a wooden piece moved twice:
+
+| What are we talking about? | What does time tell us? |
+|---|---|
+| The piece | It is the same participant in both moves. |
+| The first move | It has a beginning and an end. |
+| `+moved P forest` | The record remains available after the move ends. |
+| `at P forest` | The derived location can cease to hold after the next move. |
+
+The duration of the record is neither the duration of the movement nor the duration of the stay. So `+` does not mean “continuant,” and `~` is not an ontological type declaration. BFO is useful here as a check on our explanations: **a uniform tuple representation need not imply a uniform account of what the tuples describe**. A timeline could help by labeling a span as an activity, the availability of evidence, or the period for which a conclusion holds.
+
+<a id="ceptre"></a>
+
+### Ceptre: what prevents the same resource being used twice?
+
+Chris Martens's [*Ceptre: A Language for Modeling Generative Interactive Systems*](https://www.cs.cmu.edu/~iliano/projects/ripple/inc/dl/aiide15.pdf) offers a useful comparison from game programming itself. Its linear-logic rules can consume resources and produce replacements. Stages organize when rules run and when a person selects a transition.
+
+Suppose two actions each require the player's last coin. In Ceptre, if both consume the same single coin resource, whichever fires first leaves no coin for the other. In Turn, two independent rules that merely read a balance of one at the same moment have both observed something true. Neither read reserves the coin.
+
+This gives a concrete design test for Turn's choice mechanism. If both actions are individually legal but the pair is not, can the author express that restriction once, across both decisions? A joint choice or an explicit order of spending can resolve the problem, but they describe different games. The author should be able to see which game they wrote.
+
+### A test for the next version
+
+I'd ask three people to extend the same tiny game independently. One adds a record of every build. Another adds Disease. A third lets a player spend a scarce resource to prevent a build. Then combine their rules without editing the originals.
+
+If Disease already prevents the build, does the player get asked to spend? Does the log record an attempt, a completed build, or both? Can the player see why the option disappeared? Can the third author change that answer without replacing the whole build system?
+
+Those questions bring the research together. Deciding *when* the build happens, *what* the name `build` denotes, *who* knows about it, and *which author* can change it all affect the same small example. I would judge Turn by whether the authors can locate their disagreement in the rules of the game rather than in the order in which the evaluator happened to run them.
+
+[Back to contents](#contents)
