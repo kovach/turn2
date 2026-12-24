@@ -838,7 +838,7 @@ Default v2 produces only the self-pairs. It cannot select a later start from two
 
 Jon Barwise and John Perry's [*Situations and Attitudes*](https://web.stanford.edu/group/cslipublications/cslipublications/site/1575861933.shtml) develops a semantics of natural language. Keith Devlin's [account of situation theory](https://web.stanford.edu/~kdevlin/Papers/HHL_SituationTheory.pdf) explains the underlying distinction between a situation and the information it supports. A situation can be partial: it may support neither a claim nor its opposite.
 
-There is a surprisingly close programming precedent. Erkan Tın and Varol Akman's [*Situated Nonmonotonic Temporal Reasoning with BABY-SIT*](https://philarchive.org/archive/TINSNT) describes an executable situation-theoretic environment and uses it to model how conclusions about a changing world persist or fail. Here is how I would test that distinction in Turn.
+There is a surprisingly close programming precedent. Erkan Tın and Varol Akman's [*Situated Nonmonotonic Temporal Reasoning with BABY-SIT*](TINSNT.pdf) describes an executable situation-theoretic environment and uses it to model how conclusions about a changing world persist or fail. Here is how I would test that distinction in Turn.
 
 Suppose Alice holds the ace. Bob has not seen it. The dealer knows exactly where it is. All three perspectives coexist at the **same moment**. Narrowing a time interval cannot distinguish them.
 
