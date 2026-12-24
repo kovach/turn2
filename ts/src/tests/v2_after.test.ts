@@ -151,4 +151,18 @@ for (const lattice of [false, true]) {
 }
 console.log("PASS: sequence close rejects point continuations in both order modes");
 
+// Even at bot, a caret advances the rule and cannot alter the snapshot it read.
+for (const lattice of [false, true]) {
+  const s = run(`#acc seen : item
+p X / seen X
+not seen a, ^p a, seen a, ^later a
+seen a, +retroactive
+^seed, ^next
+`, lattice);
+  assert(lessThan(s, s.bot, one(s, "seed").l));
+  assert(lessThan(s, one(s, "seed").l, one(s, "next").l));
+  assert(lessThan(s, s.bot, one(s, "p").l));
+  assert(lessThan(s, one(s, "p").l, one(s, "later").l));
+  assert.equal(rows(s, "retroactive").length, 0);
+}
 console.log("ALL v2 after tests passed");

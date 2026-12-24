@@ -287,7 +287,7 @@ export interface Rule {
   // Set by `runFixpoint` when the body reads nothing from the store (no
   // match; only term `=` / js calls, emits, order assertions, js
   // relations): its firings are the same every time, so the inner loop runs
-  // it once instead of every sweep (a saved choice's `= V… ^ is …` rule).
+  // it once instead of every sweep.
   runOnce?: boolean;
 }
 

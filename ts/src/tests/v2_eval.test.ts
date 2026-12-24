@@ -451,8 +451,7 @@ pp A / p A
 }
 
 // Rules that read nothing from the store (no match; term `=`, emits, order
-// assertions) run once per run, not every inner-loop sweep (`runOnce`):
-// a saved choice's `= V… ^ is …` rule re-derived the same row each sweep.
+// assertions) run once per run, not every inner-loop sweep (`runOnce`).
 {
   const src = `
 = V1 (pair a b)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
-import { describeErrorStatus, runFixpoint } from "../v2/fixpoint.js";
+import { describeErrorStatus, captureChoices, runFixpoint, type ChoiceInput } from "../v2/fixpoint.js";
 import type { Atom, Term } from "../v2/term.js";
 import { tokenOf, type Store } from "../v2/store.js";
 import { expandTerm } from "../v2/hashcons.js";
@@ -91,7 +91,7 @@ turn
 }
 
 // 4) Resolution: a downstream rule that explicitly matches `is C V` blocks
-//    until the harness writes `+ is <freshId> <value>`, then unblocks and
+//    until the harness supplies the choice, then unblocks and
 //    produces a tuple containing the resolved value.
 {
   // Phase 1: run once to discover the active fresh-id for C.
@@ -108,7 +108,8 @@ cell-choice C
   is C V
   + resolved V
 `;
-  const r1 = runFixpoint(ok(phase1));
+  const program = ok(phase1);
+  const r1 = runFixpoint(program);
   assert.equal(r1.status.kind, "active-choices");
   if (r1.status.kind !== "active-choices") throw new Error("unreachable");
   const choice = r1.status.choices[0]!;
@@ -125,13 +126,9 @@ cell-choice C
     "did not expect 'resolved c1' before is-row",
   );
 
-  // Phase 2: append the harness's resolution row and re-run. The `^` marker
-  // makes the row's interval = the rule's initial anchor (bot, top), so it
-  // is moment-comparable to every other tuple — `is` is conceptually a
-  // timeless meta-relation.
-  const activeText = renderTerm(r1.store, choice.activeTerms[0]!);
-  const phase2 = phase1 + `\n^ is ${activeText} c1\n`;
-  const r2 = runFixpoint(ok(phase2));
+  // Replay the unchanged program with the selected option.
+  const choices = captureChoices(r1.store, choice.activeTerms, r1.status.components[0]!.options[0]!);
+  const r2 = runFixpoint(program, 200, 5000, { choices });
   assert.equal(r2.status.kind, "done", `phase2 status: ${r2.status.kind}`);
   const tuples = listTuples(r2.store);
   assert(
@@ -140,6 +137,9 @@ cell-choice C
   );
   console.log("PASS: is-resolution unblocks downstream rule");
 }
+
+// Even an initial caret cannot be used to supply an answer in source.
+assert.throws(() => runFixpoint(ok("^ is c v\n")), /(?=.*\bis\b)(?=.*\bchoices\b)/);
 
 // Choice components are located at their ask moment
 // (plans/v2-choice-components-by-moment.md): `?` and `!` emit at the running
@@ -244,8 +244,8 @@ turn
   ! pair X Y
   ^ got X.is Y.is
 `;
-  const describe = (src: string) => {
-    const { store, status } = runFixpoint(ok(src));
+  const describe = (src: string, choices: ChoiceInput[] = []) => {
+    const { store, status } = runFixpoint(ok(src), 200, 5000, { choices });
     assert.equal(status.kind, "active-choices", `status: ${status.kind}`);
     if (status.kind !== "active-choices") throw new Error("unreachable");
     assert.equal(status.components.length, 1);
@@ -263,8 +263,8 @@ turn
   assert.deepEqual(b.options, a.options, "X's options do not depend on the later ask");
   assert.equal(renderTerm(a.store, a.comp.activeTerms[0]!), renderTerm(b.store, b.comp.activeTerms[0]!));
 
-  const xText = renderTerm(b.store, b.comp.activeTerms[0]!);
-  const next = describe(both + `\n^ is ${xText} c2\n`);
+  const choices = captureChoices(b.store, b.comp.activeTerms, [{ tag: "Symbol", name: "c2" }]);
+  const next = describe(both, choices);
   assert.equal(next.terms, 1, "then Y surfaces on its own");
   assert.deepEqual(next.options, ["d2"], "its constraint sees X's value");
   assert.notEqual(tokenOf(next.store, next.comp.moment), tokenOf(b.store, b.comp.moment));
@@ -297,7 +297,7 @@ turn
 //     another rule is fine as long as that rule reaches the same moment
 //     (a parenthesized match does not narrow the anchor).
 {
-  const late = runFixpoint(ok(`
+  const lateProgram = ok(`
 + opt c1
   + turn
 
@@ -305,7 +305,8 @@ turn
   ? C
   ~ choice C
   ! opt C
-`));
+`);
+  const late = runFixpoint(lateProgram);
   assert.equal(late.status.kind, "late-constraint-error", `status: ${late.status.kind}`);
   if (late.status.kind !== "late-constraint-error") throw new Error("unreachable");
   assert.equal(late.status.reason, "late");
@@ -343,20 +344,9 @@ turn, (choice C), ! good C
     ["c2"],
   );
 
-  // The placement check also runs when the choice never surfaces because a
-  // saved `is` row resolved it up front.
-  const lateTerm = late.status.activeTerm;
-  const saved = runFixpoint(ok(`
-+ opt c1
-  + turn
-
-turn
-  ? C
-  ~ choice C
-  ! opt C
-
-^ is ${renderTerm(late.store, lateTerm)} c1
-`));
+  // A saved answer must not bypass the placement check.
+  const choices = captureChoices(late.store, [late.status.activeTerm], [{ tag: "Symbol", name: "c1" }]);
+  const saved = runFixpoint(lateProgram, 200, 5000, { choices });
   assert.equal(saved.status.kind, "late-constraint-error", `status: ${saved.status.kind}`);
   console.log("PASS: a constraint away from its ask moment is reported");
 }
@@ -427,13 +417,12 @@ c1
   assert.deepEqual(opts1, ["t1", "t2"], `phase1 options: ${opts1.join(",")}`);
 
   // Resolve first c1's choice to t1.
-  const activeText = renderTerm(r1.store, comp1.activeTerms[0]!);
-  const src2 = src + `\n^ is ${activeText} t1\n`;
+  const choices = captureChoices(r1.store, comp1.activeTerms, [{ tag: "Symbol", name: "t1" }]);
 
   // Phase 2: second c1 surfaces; t1 now has `at t1 there` from the
   // sub-rule (`( it C, is C V ); +put V there`), so under `@last` it no
   // longer satisfies `at C here`. Only t2 remains.
-  const r2 = runFixpoint(ok(src2));
+  const r2 = runFixpoint(ok(src), 200, 5000, { choices });
   assert.equal(r2.status.kind, "active-choices", `phase2 status: ${r2.status.kind}`);
   if (r2.status.kind !== "active-choices") throw new Error("unreachable");
   assert.equal(r2.status.components.length, 1, "phase2: expected 1 component");
@@ -534,9 +523,8 @@ turn
 
   // Bind A=c1. Surviving slot B should see options {c2, c3} (the two
   // pair tuples whose first arg is c1).
-  const aText = renderTerm(r1.store, aTerm);
-  const src2 = src + `\n^ is ${aText} c1\n`;
-  const r2 = runFixpoint(ok(src2));
+  const choices = captureChoices(r1.store, [aTerm], [{ tag: "Symbol", name: "c1" }]);
+  const r2 = runFixpoint(ok(src), 200, 5000, { choices });
   assert.equal(r2.status.kind, "active-choices", `phase2 status: ${r2.status.kind}`);
   if (r2.status.kind !== "active-choices") throw new Error("unreachable");
   assert.equal(r2.status.components.length, 1, "phase2: 1 component remains");

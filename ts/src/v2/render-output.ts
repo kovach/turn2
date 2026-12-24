@@ -174,7 +174,7 @@ export function renderTuples(host: HTMLElement, store: Store, opts: TuplesOption
 }
 
 // Collapse keys identify an episode across re-evaluations of the program —
-// including the ones triggered by appending an `is` row for a click — so a
+// including the ones triggered by a choice click — so a
 // collapsed interval stays collapsed. Moment tokens and hashcons ids can't do
 // that (they shift with interning order), hence `atomFingerprint`: a memoized
 // structural hash of the atom including its derivation-fingerprinting id slot.

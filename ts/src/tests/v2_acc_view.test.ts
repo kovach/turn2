@@ -47,7 +47,7 @@ a, +move me here
 a, +move you here
 b, +move me there
 
--- One reader firing: a non-initial \`^\` mints a moment, and sibling reader
+-- One reader firing: a \`^\` mints a moment, and sibling reader
 -- firings would branch the timeline (one bar per branch). \`crowded\` has no
 -- row at c's start, so its rule only records the read.
 c, at me L, occupancy L N, ^pos me L N
@@ -170,10 +170,9 @@ c, crowded L, ^crowded-c L
 item _ / n ()
 n (s (s _)) / many items
 
-^item a
-^item b
+^item a, ^item b, ~check
 
-many K, ^plenty K
+check, many K, ^plenty K
 `);
   assert.equal(store.accRelations.get("n")!.readByRules, false);
   assert.equal(store.accRelations.get("many")!.readByRules, true);
@@ -182,7 +181,7 @@ many K, ^plenty K
   const forced = layoutTimeline(store, { ...DEFAULT_OPTS, accOverrides: new Map([["n", true]]) }, () => 0);
   assert.ok(forced.bars.some((b) => b.acc?.relation === "n"));
   // Hidden from the timeline, still in the inspector.
-  assert.ok(accSnapshot(store, store.botTok).relations.some((r) => r.relation === "n" && r.rows.length > 0));
+  assert.ok(accSnapshot(store, store.topTok).relations.some((r) => r.relation === "n" && r.rows.length > 0));
   console.log("PASS: a relation only acc rules read is hidden by default");
 }
 

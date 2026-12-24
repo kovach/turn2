@@ -20,8 +20,8 @@ The assertion sigils differ in how long (and to whom) the result is visible:
 - `+fact` — persists from its emission to `top`: visible to every later moment.
 - `^prop` — holds from a fresh moment just after the rule's current point to
   the end of the enclosing episode, and the rule continues from that moment.
-  A `^` at the very top of a rule, before anything is matched, holds
-  everywhere.
+  An initial `^` starts strictly after `bot`, not at it. To share initial
+  facts with later episodes, emit them in `setup` before `~>setup` returns.
 - `~sub` — launches a sub-episode (a new tuple with its own interval, which
   other rules can match and extend).
 
@@ -377,7 +377,7 @@ move C, is C M, hits M Q, +down Q
   them hold. Views derived earlier in the asking rule itself
   (`pick, ^opt x, ^opt y, ?C, !opt C`) or read from `#acc` relations are
   visible at an earlier ask too.
-- The harness answers by appending an `is` row binding `C` to the chosen
+- The scheduler answers by installing an `is` row binding `C` to the chosen
   term; `is C M` then matches. The row holds from the moment the choice was
   asked, so reading it moves a rule to that moment: a rule anchored on
   something that ended before the ask cannot read the answer and act in the
@@ -432,8 +432,9 @@ for input: the scheduler picks one of the component's option tuples
 uniformly at random and commits it. When `you` and `rng` variables are
 entangled in one component, the `you` choices resolve first (one at a time);
 the rng remainder then rolls over the options narrowed by them. The harness
-persists each roll as an appended `is` row — same as a user choice — so an
-outcome is rolled exactly once and never re-rolled on later runs or edits.
+stores rolls alongside user answers, separately from program text. **Undo choice**
+removes a click and its subsequent rolls. **Reset choices** or running changed
+source starts a fresh game. `is` is read-only in Turn.
 
 A program may seed the rng once at startup by asserting the `rng-seed`
 relation with one numeric argument:
@@ -454,7 +455,8 @@ error; a harness-provided random stream (e.g. a test passing
 The evaluator's status tells you where things stand: `active-choices` means
 it is waiting on input; `done` means fixpoint with nothing pending.
 `src/tests/v2_ttt.test.ts` shows how to drive choices programmatically
-(run fixpoint, pick an option, append the `is` row, re-run);
+(run fixpoint, pick an option, call `captureChoices(store, comp.activeTerms, option)`,
+then re-run the same parsed program with `{ choices }` as the fourth argument);
 `src/tests/v2_choice_actor.test.ts` does the same for `rng` actors (pass a
 seeded `random` in `runFixpoint`'s options and read `result.rngCommits`).
 

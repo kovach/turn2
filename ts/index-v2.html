@@ -81,7 +81,8 @@
     /* Db-pane view toggle (Database / Timeline) */
     .db-view-toggle { display: flex; gap: 4px; }
     .db-view-btn { background: transparent; color: var(--fg-mute2); border: 1px solid var(--border); padding: 2px 8px; font-family: monospace; font-size: 11px; cursor: pointer; letter-spacing: 1px; text-transform: uppercase; }
-    .db-view-btn:hover { color: var(--fg); }
+    .db-view-btn:hover:not(:disabled) { color: var(--fg); }
+    .db-view-btn:disabled { opacity: .55; cursor: default; }
     .db-view-btn.active { background: var(--hover); color: var(--fg); border-color: var(--fg-faint); }
     .hidden { display: none !important; }
     /* Collapsible panes: every [data-collapse] label toggles the pane it names
@@ -205,6 +206,10 @@
           <span class="label-left">
             <span class="pane-toggle" data-collapse="display">Display</span>
             <button type="button" class="db-view-btn" id="display-help-btn" aria-expanded="false" aria-controls="display-help" title="Relations the display reads">Help</button>
+          </span>
+          <span>
+            <button type="button" class="db-view-btn" id="undo-choice" disabled title="Undo the last click and any rolls that followed it">Undo choice</button>
+            <button type="button" class="db-view-btn" id="reset-choices" disabled title="Start over, including new random rolls">Reset choices</button>
           </span>
         </div>
         <div id="display-help" class="hidden">

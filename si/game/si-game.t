@@ -753,7 +753,3 @@ time-passes N, spirit S, at C (played S), ~move C (discard S)
 
 -- what the display shows when nothing is pending
 game, >turn N, ^turn-ended N
-
--- ================================================================ choices
--- The web page records each choice by appending `is` rows below; delete
--- everything after this line to start a new game.

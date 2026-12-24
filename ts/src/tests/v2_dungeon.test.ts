@@ -1,6 +1,6 @@
 // End-to-end dungeon regression: `fixtures/dungeon-play.t` is the Ceptre
-// dungeon-crawler port (data/v2/dungeon.t) with a recorded playthrough
-// appended as `^ is` choice rows: shop/buy sword, adventure (three wins,
+// dungeon-crawler port with a recorded playthrough in `-- choose:` comments:
+// shop/buy sword, adventure (three wins,
 // go home), adventure (a two-round fight, go home), shop/buy sword, rest,
 // quit. It runs to quiescence with no choice pending, and the mutable state
 // (`#acc … (@last n)` over `set-…` events) must end at the values the play
@@ -15,7 +15,8 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
 import { parse } from "../v2/parse.js";
-import { runFixpoint } from "../v2/fixpoint.js";
+import { runFixpoint, type ChoiceInput } from "../v2/fixpoint.js";
+import { choiceInputs, parseScenario } from "../v2/scenario.js";
 import { lessThan } from "../v2/store.js";
 import { renderAtom } from "../v2/print.js";
 import type { Store } from "../v2/store.js";
@@ -25,7 +26,17 @@ const source = readFileSync(resolve(here, "fixtures/dungeon-play.t"), "utf-8");
 
 const parsed = parse(source);
 if ("message" in parsed) throw new Error(`parse error line ${parsed.line}: ${parsed.message}`);
-const { store, status } = runFixpoint(parsed, 5000, 400000);
+const choices: ChoiceInput[] = [];
+let result = runFixpoint(parsed, 5000, 400000, { choices });
+for (const want of parseScenario(source).choose) {
+  const { store, status } = result;
+  assert.equal(status.kind, "active-choices", `before '${want}': got '${status.kind}'`);
+  const inputs = choiceInputs(store, status.components, want);
+  if (typeof inputs === "string") throw new Error(inputs);
+  choices.push(...inputs);
+  result = runFixpoint(parsed, 5000, 400000, { choices });
+}
+const { store, status } = result;
 
 assert.equal(status.kind, "done", `expected the recorded play to finish, got '${status.kind}'`);
 

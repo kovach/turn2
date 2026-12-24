@@ -7,12 +7,11 @@
 //   -- expect: count l3 explorer 1
 //   -- expect-not: count l3 explorer 2
 //
-// The `uses` files are concatenated in order, then the scenario. Saved
-// choices in a `uses` file (the `= V…` / `^ is` rows the editor appends on a
-// click) are dropped first, so a scenario always starts a fresh game. Each
-// `-- choose: <value>` line, in order, answers the next pending choice that
-// offers that value (rendered as the editor shows it), exactly as a click
-// would: the run is repeated with the `is` rows appended. The final run must
+// The `uses` files are concatenated in order, then the scenario. Each run
+// starts fresh. Each `-- choose: <value>` line, in order, answers the next
+// pending choice that offers that value (rendered as the editor shows it).
+// As with a click, we rerun with the accumulated choices as inputs, without
+// changing the program. The final run must
 // reach status `done` (no pending choice); each `expect` line must equal
 // some tuple of it, and no `expect-not` line may, comparing the rendered
 // atom with its interval dropped (compound terms printed), at any time in
@@ -20,8 +19,8 @@
 // editor can pass its unsaved buffer (v2-test-worker.ts).
 
 import { parse } from "./parse.js";
-import { runFixpoint } from "./fixpoint.js";
-import { compressRefs, renderTerm } from "./print.js";
+import { captureChoices, runFixpoint, type ChoiceInput } from "./fixpoint.js";
+import { renderTerm } from "./print.js";
 import type { Store } from "./store.js";
 import type { ComponentOptions } from "./types.js";
 
@@ -60,34 +59,16 @@ export function isScenario(s: Scenario): boolean {
   return s.uses.length > 0 && s.expect.length + s.expectNot.length > 0;
 }
 
-// Drop saved choice rows: each block the editor appends starts at column 0
-// with `= V<n> (` or `^ is ` and continues on indented `= V<n>` / `^ is`
-// lines (web-v2.ts appendIsRows).
-export function stripSavedChoices(src: string): string {
-  const start = /^(= V\d+ |\^ is )/;
-  const cont = /^\s+(= V\d+ |\^ is )/;
-  const out: string[] = [];
-  let inBlock = false;
-  for (const line of src.split("\n")) {
-    if (start.test(line)) inBlock = true;
-    else if (!(inBlock && cont.test(line))) inBlock = false;
-    if (!inBlock) out.push(line);
+// Capture the pending single-term choice offering `want`, or explain why
+// the requested value isn't available.
+export function choiceInputs(store: Store, components: readonly ComponentOptions[], want: string): ChoiceInput[] | string {
+  for (const comp of components) {
+    if (comp.activeTerms.length !== 1) continue;
+    const values = comp.options.find((o) => renderTerm(store, o[0]!) === want);
+    if (values !== undefined) return captureChoices(store, comp.activeTerms, values);
   }
-  return out.join("\n");
-}
-
-// The source rows that answer the pending single-term choice offering
-// `want` with that value — what a click appends — or an error message.
-export function choiceRows(store: Store, components: ComponentOptions[], want: string): string[] | string {
-  const comp = components.find((c) =>
-    c.activeTerms.length === 1 && c.options.some((o) => renderTerm(store, o[0]!) === want));
-  if (comp === undefined) {
-    const offered = components.map((c) => c.options.map((o) => o.map((t) => renderTerm(store, t)).join(",")).join(" | "));
-    return `no pending choice offers ${want}; offered: ${offered.join(" ;; ")}`;
-  }
-  const value = comp.options.find((o) => renderTerm(store, o[0]!) === want)![0]!;
-  const { bindings, results } = compressRefs([comp.activeTerms[0]!, value], store);
-  return [...bindings, `^ is ${results[0]} ${results[1]}`].map((l, i) => (i === 0 ? l : "  " + l));
+  const offered = components.map((c) => c.options.map((o) => o.map((t) => renderTerm(store, t)).join(",")).join(" | "));
+  return `no pending choice offers ${want}; offered: ${offered.join(" ;; ")}`;
 }
 
 // Run `text` on its `uses` files, read from `files` by name. A missing file
@@ -100,23 +81,24 @@ export function runScenario(text: string, files: ReadonlyMap<string, string>): S
   const missing = sc.uses.filter((u) => !files.has(u));
   if (missing.length > 0) return done(missing.map((u) => `missing file: ${u}`));
 
-  let source = [...sc.uses.map((u) => stripSavedChoices(files.get(u)!)), text].join("\n");
+  const source = [...sc.uses.map((u) => files.get(u)!), text].join("\n");
+  const parsed = parse(source);
+  if ("message" in parsed) return done([`parse error line ${parsed.line}: ${parsed.message}`]);
+  const choices: ChoiceInput[] = [];
   for (let i = 0; ; i++) {
-    const parsed = parse(source);
-    if ("message" in parsed) return done([`parse error line ${parsed.line}: ${parsed.message}`]);
     let result;
     try {
-      result = runFixpoint(parsed, SCENARIO_GAS, SCENARIO_TUPLE_GAS);
+      result = runFixpoint(parsed, SCENARIO_GAS, SCENARIO_TUPLE_GAS, { choices });
     } catch (e) {
       return done([`error: ${(e as Error).message}`]);
     }
-    const { store, status } = result;
+    const { store, status, rngCommits } = result;
     const want = sc.choose[i];
     if (want !== undefined) {
       if (status.kind !== "active-choices") return done([`choose ${want}: no pending choice (status ${status.kind})`]);
-      const rows = choiceRows(store, status.components, want);
-      if (typeof rows === "string") return done([`choose ${want}: ${rows}`]);
-      source += "\n" + rows.join("\n") + "\n";
+      const inputs = choiceInputs(store, status.components, want);
+      if (typeof inputs === "string") return done([`choose ${want}: ${inputs}`]);
+      choices.push(...captureChoices(store, rngCommits.map(c => c.activeTerm), rngCommits.map(c => c.value)), ...inputs);
       continue;
     }
 

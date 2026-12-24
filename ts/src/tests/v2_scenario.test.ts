@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseScenario, runScenario, stripSavedChoices } from "../v2/scenario.js";
+import { parseScenario, runScenario } from "../v2/scenario.js";
 
 // A scenario on top of a one-rule base file.
 const base = `go, ~ravage
@@ -49,20 +49,15 @@ const files = new Map([["base.t", base]]);
   assert.ok(r.problems.includes("status gas"), r.problems.join("; "));
 }
 
-// 7) Saved choice rows (what the editor appends on a click) are dropped from
-// `uses` files; other lines, including indented rule bodies, stay.
+// 7) Each scenario starts fresh: choices from another scenario or directives
+// in a used file must not supply answers.
 {
-  const src = "a, ~b\n  ~c\n\n= V1 (*chain)\n  = V2 (*mom r1 1 V1 l)\n  ^ is V2 x\n^ is V3 y\nd, ~e\n";
-  assert.equal(stripSavedChoices(src), "a, ~b\n  ~c\n\nd, ~e\n");
-}
-
-// 8) `-- choose:` answers pending choices in order, like clicks; a value no
-// pending choice offers, or a choose after the game ended, is a problem.
-{
-  const pick = new Map([["pick.t", "~main\n  ~setup;\n  ~go\nsetup, +opt a, +opt b\ngo\n  ?C\n  !(opt C)\n  ~picked C\npicked C, is C X, ~chose X\n"]]);
+  const pick = new Map([["pick.t", "-- choose: a\n~main\n  ~setup;\n  ~go\nsetup, +opt a, +opt b\ngo\n  ?C\n  !(opt C)\n  ~picked C\npicked C, is C X, ~chose X\n"]]);
   assert.deepEqual(runScenario("-- uses: pick.t\n-- choose: b\n-- expect: chose b\n", pick).problems, []);
   assert.deepEqual(runScenario("-- uses: pick.t\n-- expect: chose b\n", pick).problems,
     ["status active-choices", "missing: chose b"]);
+
+  // 8) An unavailable value or an extra answer after the game ends is a problem.
   assert.match(runScenario("-- uses: pick.t\n-- choose: c\n-- expect: chose c\n", pick).problems[0]!,
     /^choose c: no pending choice offers c; offered: /);
   assert.deepEqual(runScenario("-- uses: pick.t\n-- choose: a\n-- choose: b\n-- expect: chose a\n", pick).problems,

@@ -6,8 +6,8 @@
 // handler (acc.ts). Knows nothing about rule continuations — paused work
 // lives entirely in the store.
 
-import type { Atom, Span, Term } from "./term.js";
-import { hashconsTerm, refTagOf } from "./hashcons.js";
+import type { Atom, Term } from "./term.js";
+import { refTagOf } from "./hashcons.js";
 import {
   addOrder,
   addTuple,
@@ -132,7 +132,7 @@ export function programSeededRandom(store: Store): (() => number) | null {
 // uniformly at random (options are deduped joint assignments — the
 // distribution is uniform over joint assignments, not per-column marginals)
 // and commit every active term at once with `installIs`, exactly like a
-// harness-supplied `^ is X V` row. Each row carries a `(*rng <activeTerm>)`
+// replayed choice. Each row carries a `(*answer <activeTerm>)`
 // trailing id so arity-saturated user matches (`is C M` ⇒ stored width 4)
 // see it. Returns the commits made, or null when the component has no
 // options (the caller falls back to surfacing it as an active choice).
@@ -144,18 +144,8 @@ export function resolveRngChoice(
   if (comp.options.length === 0) return null;
   const pick = Math.min(comp.options.length - 1, Math.floor(random() * comp.options.length));
   const row = comp.options[pick]!;
-  const isSym: Term = { tag: "Symbol", name: "is" };
-  const idHead: Term = { tag: "Symbol", name: "*rng" };
-  const commits: RngCommit[] = [];
-  for (let i = 0; i < comp.activeTerms.length; i++) {
-    const activeTerm = comp.activeTerms[i]!;
-    const value = row[i]!;
-    const commitId: Term = { tag: "Id", atom: { terms: [idHead, activeTerm] } };
-    if (!installIs(store, activeTerm, value, commitId)) {
-      throw new Error("internal: rng commit for a choice term with no '_choose' row");
-    }
-    commits.push({ activeTerm, value });
-  }
+  const commits = comp.activeTerms.map((activeTerm, i) => ({ activeTerm, value: row[i]! }));
+  for (const commit of commits) installIs(store, comp.moment, commit);
   return commits;
 }
 
@@ -207,82 +197,10 @@ function expandRef(term: Term, store: Store): Term | null {
 // proceed, while a rule anchored on an episode that ended before the ask
 // cannot read the value and place a consequence in the past. (A fresh moment
 // strictly after the ask was tried and rejected: it is incomparable to the
-// ask's other consequences, so `cell-choice C, is C V` could not join.) The harness's appended `^ is T V` source rows reach the store as
-// `_is-input T V` (expand.ts); `isInputHandler` installs them, and rng
-// commits go through the same `installIs`.
-
-export const SYM_IS_INPUT: Term = { tag: "Symbol", name: "_is-input" };
-const SYM_IS: Term = { tag: "Symbol", name: "is" };
-
-// The anchor of the `_choose` row that asked each choice term (by token).
-function askAnchors(store: Store): Map<number, { l: Term; r: Term }> {
-  const out = new Map<number, { l: Term; r: Term }>();
-  for (const idx of candidatesByHead(store, "_choose")) {
-    const t = store.tuples[idx]!;
-    const wrapped = t.atom.terms[2];
-    if (wrapped === undefined) continue;
-    const atom = unwrapAtom(wrapped, store);
-    if (atom === null) continue;
-    const terms: Term[] = [];
-    collectActiveTerms(atom, store, new Set(), terms);
-    for (const term of terms) out.set(tokenOf(store, term), { l: t.l, r: t.r });
-  }
-  return out;
-}
-
-// Assert `is term value <id>` from `term`'s ask moment on. False when the
-// term has no `_choose` row (yet). `span` is the harness row's source line
-// (none for an rng commit).
-export function installIs(store: Store, term: Term, value: Term, id: Term, span?: Span): boolean {
-  const anchor = askAnchors(store).get(tokenOf(store, term));
-  if (anchor === undefined) return false;
-  addTuple(store, { terms: [SYM_IS, term, value, id] }, anchor.l, store.top, span);
-  return true;
-}
-
-interface IsInput { term: Term; value: Term; id: Term; askL: Term; span?: Span }
-
-function pendingIsInputs(store: Store): IsInput[] {
-  const installed = new Set<number>();
-  for (const idx of candidatesByHead(store, "is")) {
-    const T = store.tuples[idx]!.atom.terms[1];
-    if (T !== undefined) installed.add(tokenOf(store, T));
-  }
-  const anchors = askAnchors(store);
-  const out: IsInput[] = [];
-  for (const idx of candidatesByHead(store, "_is-input")) {
-    const t = store.tuples[idx]!;
-    const [, term, value, id] = t.atom.terms;
-    if (term === undefined || value === undefined || id === undefined) continue;
-    if (installed.has(tokenOf(store, term))) continue;
-    const anchor = anchors.get(tokenOf(store, term));
-    if (anchor === undefined) continue; // asked later (or never)
-    const span = store.tupleSource[idx];
-    out.push(span === undefined ? { term, value, id, askL: anchor.l } : { term, value, id, askL: anchor.l, span });
-  }
-  return out;
-}
-
-// Installs each pending `_is-input` when the walk reaches its ask moment (a
-// choice there blocks the moment until then).
-export function isInputHandler(): MomentHandler {
-  return {
-    name: "is-input",
-    run(store, m) {
-      const mTok = tokenOf(store, m);
-      let progress = false;
-      for (const inp of pendingIsInputs(store)) {
-        if (tokenOf(store, inp.askL) !== mTok) continue;
-        if (installIs(store, inp.term, inp.value, inp.id, inp.span)) progress = true;
-      }
-      return { progress, blocked: false };
-    },
-    demanded(store) {
-      const out = new Set<number>();
-      for (const inp of pendingIsInputs(store)) out.add(tokenOf(store, inp.askL));
-      return out;
-    },
-  };
+// ask's other consequences, so `cell-choice C, is C V` could not join.)
+export function installIs(store: Store, moment: Term, { activeTerm, value }: RngCommit): void {
+  const id: Term = { tag: "Id", atom: { terms: [{ tag: "Symbol", name: "*answer" }, activeTerm] } };
+  addTuple(store, { terms: [{ tag: "Symbol", name: "is" }, activeTerm, value, id] }, moment, store.top);
 }
 
 // ----- Moment handlers (plans/v2-moment-walk.md) -----

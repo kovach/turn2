@@ -16,7 +16,7 @@ import { applyExceptions, expand } from "./expand.js";
 import {
   choiceHandler,
   exceptionCheckHandler,
-  isInputHandler,
+  installIs,
   collectBlockedChooses,
   markDeadChoice,
   programSeededRandom,
@@ -29,6 +29,9 @@ import { renderTermShallow } from "./print.js";
 import { checkConstrainPlacement, computeComponents, type ConstraintPlacementError } from "./constraint-query.js";
 import { attachRules, costEnter, costExit, inFrame } from "./stats.js";
 
+import { choiceMap, replayChoices, type ChoiceInput } from "./choice-input.js";
+export { captureChoices, type ChoiceInput } from "./choice-input.js";
+
 export interface FixpointResult {
   store: Store;
   iterations: number;
@@ -38,7 +41,7 @@ export interface FixpointResult {
   // bindings from the id slot (`tupleBindings` in print.ts).
   rules?: Rule[];
   // Every `rng` choice binding committed during this run, in commit order
-  // (plans/v2-choice-actors.md). The harness persists these as `^ is` rows
+  // (plans/v2-choice-actors.md). The harness can capture these as choice inputs
   // so a roll happens exactly once. Empty when nothing was rolled.
   rngCommits: RngCommit[];
   // Acc relations' rows at a settled moment (or `top`, the end of the run),
@@ -52,6 +55,7 @@ export function runFixpoint(
   program: Program,
   gas = 200,
   tupleGas = 5000,
+  // `choices`: portable bindings captured from earlier runs, not program text.
   // `lattice`: moment-lattice semantics for max/min (store.ts "Moment
   // lattice"); off = the original fail-on-incomparable semantics.
   // `accMode`: "demand" (default) computes `#acc` rows only at moments
@@ -59,7 +63,7 @@ export function runFixpoint(
   // (displays that draw every moment's rows). Ordinary tuples are the same
   // either way (acc.ts). `argIndex: false` turns off the argument indexes
   // (store.ts `argIndexFor`; results are the same, for A/B checks).
-  options?: { stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; accMode?: AccMode; argIndex?: boolean },
+  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; accMode?: AccMode; argIndex?: boolean },
 ): FixpointResult {
   // Eliminate `{...}` exception atoms first: the generated rules are part
   // of the program the handlers see.
@@ -141,7 +145,6 @@ export function runFixpoint(
   };
   // The non-monotone part, as moment handlers (plans/v2-moment-walk.md).
   const handlers: MomentHandler[] = [
-    isInputHandler(),
     choiceHandler(),
     exceptionCheckHandler(),
     // `#acc` relations (plans/v2-acc-relations.md): the snapshot at a
@@ -162,7 +165,7 @@ export function runFixpoint(
   const cost = store.stats.cost;
   const frame = cost !== undefined ? costEnter(cost, "engine", 0, "engine (rest)") : undefined;
   try {
-    const result = runLoop(expanded, store, gas, totalIters, jsFuncs, jsRelFuncs, handlers, options?.random, rngCommits);
+    const result = runLoop(expanded, store, gas, totalIters, jsFuncs, jsRelFuncs, handlers, options?.random, rngCommits, choiceMap(options?.choices ?? []));
     resolveExceptionProvenance(store, program.provLinks);
     return { ...result, rules: expanded.rules, ...accAt };
   } catch (e) {
@@ -293,7 +296,7 @@ function lateConstraintStatus(store: Store, e: ConstraintPlacementError): Fixpoi
   };
 }
 
-function runLoop(expanded: Program, store: Store, gas: number, startIters: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, handlers: readonly MomentHandler[], explicitRandom: (() => number) | undefined, rngCommits: RngCommit[]): FixpointResult {
+function runLoop(expanded: Program, store: Store, gas: number, startIters: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, handlers: readonly MomentHandler[], explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
   let totalIters = startIters;
   // The random stream is latched at the first rng roll: an explicitly
   // passed options.random wins (harness control); else a program-provided
@@ -340,9 +343,7 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
       continue;
     }
     if (round.exhausted) {
-      // A constraint whose choices were all resolved before they surfaced
-      // (saved `is` rows) was never looked at by `computeComponents`; its
-      // placement is still checked.
+      // Check any constraints added after their choices were resolved.
       const misplaced = checkConstrainPlacement(store);
       if (misplaced !== null) {
         return { store, iterations: totalIters, status: lateConstraintStatus(store, misplaced), rngCommits };
@@ -406,25 +407,31 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
       continue;
     }
 
-    // rng auto-resolution (plans/v2-choice-actors.md): a component whose
-    // controlling (highest) actor is `rng` is resolved by the scheduler —
-    // one option tuple picked uniformly at random, all its active terms
-    // committed jointly — and the loop re-enters instead of halting. Mixed
-    // components (controlling actor `you`) surface untouched: the user's
-    // one-at-a-time commits resolve the `you` terms first, and the
-    // recomputed all-rng remainder rolls on a later round (highest actor
-    // first). If nothing committed (all rng components had zero options),
-    // fall through and surface everything rather than looping forever.
+    // Replay at the same point as a live decision (after settlement).
+    // Roll rng components before taking user input. A mixed component
+    // resolves its user slots first; recompute before replaying its rolls.
     const controlling = (c: ComponentOptions): Actor => c.actors.reduce(maxActor, "rng");
     const rngComps = cc.components.filter((c) => controlling(c) === "rng");
-    if (rngComps.length > 0) {
-      if (random === null) random = programSeededRandom(store) ?? Math.random;
+    if (rngComps.length > 0 || saved.size > 0) {
       let committed = false;
-      for (const comp of rngComps) {
-        const got = inFrame(cost, "rng choice", () => resolveRngChoice(store, comp, random!));
-        if (got !== null) {
-          rngCommits.push(...got);
+      for (const comp of rngComps.length ? rngComps : cc.components) {
+        const replay = saved.size ? replayChoices(store, comp, saved, controlling(comp)) : [];
+        if (replay.length) {
+          for (const binding of replay) installIs(store, comp.moment, binding);
+          // A program seed restarts on each run. Advance one draw per
+          // saved component without touching an external RNG on replay.
+          if (rngComps.length && !explicitRandom) {
+            random ??= programSeededRandom(store) ?? Math.random;
+            if (random !== Math.random) random();
+          }
           committed = true;
+        } else if (rngComps.length) {
+          random ??= programSeededRandom(store) ?? Math.random;
+          const got = inFrame(cost, "rng choice", () => resolveRngChoice(store, comp, random!));
+          if (got !== null) {
+            rngCommits.push(...got);
+            committed = true;
+          }
         }
       }
       if (committed) {

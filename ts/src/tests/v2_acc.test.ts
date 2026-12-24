@@ -186,11 +186,11 @@ c, at me L, ^at-c L
 move A B / at A B
 
 ~game
-  ~a; ~c
+  ~>setup, ~a; ~c
 
 a, opt L, +move me L
-^opt x
-^opt y
+setup, +opt x
+setup, +opt y
 
 c, at me L, ^at-c L
 `));
@@ -284,16 +284,11 @@ edge A B, distance B C L / distance A C (s L)
 edge A B / min-path A B (pair B (s z))
 edge A B, min-path B C (pair _ L) / min-path A C (pair B (s L))
 
-^edge a b
-^edge b c
-^edge c a
-^edge a c
-^edge a d
-^edge b d
+^edge a b, ^edge b c, ^edge c a, ^edge a c, ^edge a d, ^edge b d, ~check
 
-distance a c D, ^d-ac D
-distance a a D, ^d-aa D
-min-path a d P, ^mp-ad P
+check, distance a c D, ^d-ac D
+check, distance a a D, ^d-aa D
+check, min-path a d P, ^mp-ad P
 `));
   assert.equal(status.kind, "done");
   assert.deepEqual(withHead(store, "d-ac"), ["d-ac (s z)"]);
@@ -310,12 +305,9 @@ min-path a d P, ^mp-ad P
 edge A B / min-path A B (pair B (s z))
 edge A B, min-path B C (pair _ L) / min-path A C (pair B (s L))
 
-^edge a b
-^edge a c
-^edge b d
-^edge c d
+^edge a b, ^edge a c, ^edge b d, ^edge c d, ~check
 
-min-path a d P, ^mp P
+check, min-path a d P, ^mp P
 `));
   assert.equal(status.kind, "done");
   assert.deepEqual(withHead(store, "mp"), ["mp (pair b (s (s z)))", "mp (pair c (s (s z)))"]);
@@ -409,11 +401,9 @@ after, n N, +seen N
 
 score X N, small N / total X (@sum @js(double N))
 
-^score a 3
-^score a 4
-^score a 50
+^score a 3, ^score a 4, ^score a 50, ~check
 
-total a T, ^t T
+check, total a T, ^t T
 `));
   assert.equal(status.kind, "done");
   assert.deepEqual(withHead(store, "t"), ["t 14"]);
@@ -570,8 +560,8 @@ edge A B / distance A B (s z)
 edge A B, distance B C L / distance A C (s L)
 nothing _ / n ()
 
-^edge here there
-^edge there beyond
+a, +edge here there
+a, +edge there beyond
 
 ~game
   ~a; ~pick
@@ -886,13 +876,7 @@ edge A B / reach A B
 edge A B, reach B C / reach A C
 reach _ _ / pairs ()
 
-^item a
-^item b
-^item c
-^edge x y
-^edge y z
-^edge z x
-~check
+^item a, ^item b, ^item c, ^edge x y, ^edge y z, ^edge z x, ~check
 
 check, n N, ^via-acc-rows N
 check, m N, ^via-tuples N
@@ -992,8 +976,7 @@ c, big B, ^bigs B
 #acc chosen : v
 is _ V / chosen V
 
-^opt a
-~go
+^opt a, ~go
 
 go, ?[rng] X, !(opt X), is X V, not chosen V, ^unseen V
 go, ?[rng] X, !(opt X), is X V, chosen V, ^seen V

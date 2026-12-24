@@ -15,8 +15,7 @@
 // component's moment (at `top` once both runs are done).
 
 import { parse } from "../v2/parse.js";
-import { runFixpoint } from "../v2/fixpoint.js";
-import { compressRefs } from "../v2/print.js";
+import { captureChoices, runFixpoint, type ChoiceInput } from "../v2/fixpoint.js";
 import { tokenOf, type Store } from "../v2/store.js";
 import { refTagOf } from "../v2/hashcons.js";
 import type { Term } from "../v2/term.js";
@@ -40,23 +39,14 @@ export interface DiffResult {
   mismatches: string[];
   v2ms: number;
   v3ms: number;
-  source2: string; // the v2 program with every answer appended as `^ is` rows
+  source2: string;
+  choices2: ChoiceInput[];
   answers3: { comp: number; option: number }[]; // the same game for a fresh v3 run
 }
 
-// Drop saved v2 choice rows (rule blocks that emit `^ is`) and make every
-// rng choice an ordinary one.
+// Make each rng choice an ordinary one for lockstep play.
 export function prepareSource(src: string): string {
-  const blocks: string[][] = [];
-  for (const line of src.split("\n")) {
-    if (blocks.length === 0 || (/^\S/.test(line) && !line.startsWith("--"))) blocks.push([line]);
-    else blocks[blocks.length - 1]!.push(line);
-  }
-  return blocks
-    .filter((b) => !b.some((l) => /^\s*\^\s*is\s/.test(l)))
-    .map((b) => b.join("\n"))
-    .join("\n")
-    .replace(/\?\[rng\]/g, "?");
+  return src.replace(/\?\[rng\]/g, "?");
 }
 
 // ---------------------------------------------------------------- views
@@ -151,7 +141,8 @@ function multisetDiff(a: string[], b: string[], label: string, max = 6): string[
 
 export function diffRun(source: string, opts: DiffOptions): DiffResult {
   const log = opts.log ?? (() => {});
-  let src = prepareSource(source);
+  const src = prepareSource(source);
+  const choices2: ChoiceInput[] = [];
   const program3 = parse(src);
   if ("message" in program3) throw new Error(`parse: ${program3.message}`);
   const rt = new Runtime(program3, { tupleGas: opts.tupleGas ?? 50_000 });
@@ -171,9 +162,7 @@ export function diffRun(source: string, opts: DiffOptions): DiffResult {
   const answers3: { comp: number; option: number }[] = [];
   for (; step <= opts.steps; step++) {
     let t0 = performance.now();
-    const program2 = parse(src);
-    if ("message" in program2) throw new Error(`parse: ${program2.message}`);
-    const r2 = runFixpoint(program2, opts.gas ?? 20000, opts.tupleGas ?? 50_000);
+    const r2 = runFixpoint(program3, opts.gas ?? 20000, opts.tupleGas ?? 50_000, { choices: choices2 });
     v2ms += performance.now() - t0;
     t0 = performance.now();
     const s3 = rt.run();
@@ -182,7 +171,7 @@ export function diffRun(source: string, opts: DiffOptions): DiffResult {
     const k2 = r2.status.kind === "active-choices" ? "choices" : r2.status.kind;
     status = `v2 ${k2}, v3 ${s3.kind}${s3.kind === "error" ? ` (${s3.message})` : ""}`;
     if (k2 === "gas" && s3.kind === "gas") break; // both ran away; cut-offs differ
-    const side2 = v2Side(r2.store, program2);
+    const side2 = v2Side(r2.store, program3);
     const side3 = v3Side(rt);
     const factDiff = multisetDiff(side2.facts, side3.facts, `step ${step} facts`);
     mismatches.push(...factDiff);
@@ -232,14 +221,9 @@ export function diffRun(source: string, opts: DiffOptions): DiffResult {
     log(`step ${step}: ${c3.choices.map((c) => c.label).join(" ")} (${options.length} options) -> ${chosen.slice(0, 120)}`);
     answers3.push({ comp: comps3.indexOf(c3), option: c3.options.indexOf(o3) });
     rt.answer(c3, o3);
-    const roots = [...c2.activeTerms, ...o2];
-    const { bindings, results } = compressRefs(roots, r2.store);
-    const n = c2.activeTerms.length;
-    const lines = [...bindings];
-    for (let i = 0; i < n; i++) lines.push(`^ is ${results[i]} ${results[i + n]}`);
-    src = src + "\n\n" + lines.map((l, i) => (i === 0 ? l : "  " + l)).join("\n") + "\n";
+    choices2.push(...captureChoices(r2.store, c2.activeTerms, o2));
   }
-  return { ok: mismatches.length === 0, steps: step, status, mismatches, v2ms, v3ms, source2: src, answers3 };
+  return { ok: mismatches.length === 0, steps: step, status, mismatches, v2ms, v3ms, source2: src, choices2, answers3 };
 }
 
 function compareAcc(

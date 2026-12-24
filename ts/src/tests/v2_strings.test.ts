@@ -1,5 +1,5 @@
 // String literals (plans/v2-strings-icon-css.md): parsing, equality, the
-// source round trip (renderTerm, saved choice rows), the `#js` boundary,
+// round trip (renderTerm, scenario inputs), the `#js` boundary,
 // highlighting, rename, and the display relations read through
 // display-rows.ts (icon:name / icon:css as plain tuples and as `#acc`).
 
@@ -106,7 +106,7 @@ const CSS = `"font-size: 32px; color: red -- not a comment, (really). ok/ ; {x} 
 }
 
 // 6) A choice whose values are strings: a scenario answers it by rendered
-//    value, so the saved `is` rows round-trip through compressRefs.
+//    value, preserving the punctuation in the selected string.
 {
   const game = [
     "~main",
@@ -127,7 +127,7 @@ const CSS = `"font-size: 32px; color: red -- not a comment, (really). ok/ ; {x} 
   ].join("\n");
   const r = runScenario(scenario, new Map([["game.t", game]]));
   assert.deepEqual(r.problems, []);
-  console.log("PASS: a string-valued choice round-trips through saved is rows");
+  console.log("PASS: a string-valued choice round-trips through scenario inputs");
 }
 
 // 7) Highlighting: a string is one `str` token; a comment after it is still

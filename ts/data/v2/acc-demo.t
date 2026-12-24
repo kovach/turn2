@@ -19,10 +19,10 @@ edge A B, distance B C L / distance A C (s L)
 edge A B / min-path A B (pair B (s z))
 edge A B, min-path B C (pair _ L) / min-path A C (pair B (s L))
 
-^edge here there
-^edge there beyond
-^edge here beyond
-^edge beyond here
+setup, +edge here there
+setup, +edge there beyond
+setup, +edge here beyond
+setup, +edge beyond here
 
 ~game
   ~setup; ~turn; ~check

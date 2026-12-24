@@ -16,9 +16,6 @@ import { resolveJsModes } from "./js-rel.js";
 import { accOp, UNIT } from "./acc-ops.js";
 import { ACC_AT_HEAD, ACC_MOMENT_VAR } from "./eval.js";
 
-// `_is-input` (scheduler.ts) — defined here to keep expand free of scheduler imports.
-const SYM_IS_INPUT: Term = { tag: "Symbol", name: "_is-input" };
-
 // The named intermediate rule-lists of the expansion pipeline, in order. The
 // CLI's `--stage` flag dumps these; `expand` returns the final `variants`.
 export interface ExpandStages {
@@ -1401,19 +1398,10 @@ function decomposeEmit(
   // here (and below for the user atom) snapshot the chain *before* this
   // emit contributes its own slots, matching today's assignIds order.
   // We push lVar/rVar onto the chain at the end of this function.
-  // `is` rows resolve choices and are anchored at their choice by the engine
-  // (scheduler.ts installIs). The only source form is the harness's
-  // rule-initial `^ is T V`, which becomes the input row `_is-input T V`.
+  // Only the scheduler may publish a resolution, at its ask moment.
   const head0 = a.atom.terms[0];
-  let isInput = false;
-  if (head0 !== undefined && head0.tag === "Symbol" && head0.name === "is" && a.marker !== "ask" && a.marker !== "constrain") {
-    if (a.marker !== "anchor" || !(XL.tag === "Symbol" && XL.name === "bot")) {
-      throw new Error(
-        `rule '${state.ruleName}': 'is' rows resolve choices and are written only as a top-level '^ is C V' ` +
-        `(the choice harness's form); a rule cannot emit 'is'`,
-      );
-    }
-    isInput = true;
+  if (head0?.tag === "Symbol" && head0.name === "is" && a.marker !== "ask" && a.marker !== "constrain") {
+    throw new Error(`rule '${state.ruleName}': a rule cannot emit 'is'; supply answers separately via choices`);
   }
   let emitL: Term, emitR: Term;
   let caretFresh = false;
@@ -1446,11 +1434,9 @@ function decomposeEmit(
       // anchor's right end: `p` lives on [l, XR] and the rule continues
       // there (plans/v2-caret-fresh-left.md §2). So a `^` reacting to state
       // at XL (acc rows, a choice asked at XL) starts strictly after XL, and
-      // the state at a settled moment is final. Two exceptions keep the
-      // exact-anchor emit: a rule-initial `^` (anchor still statically
-      // (bot, top) — a premise-free fact, e.g. harness `^ is` rows), and
-      // compiler-internal `exact` emits (applyExceptions).
-      if (!a.exact && !(XL.tag === "Symbol" && XL.name === "bot")) {
+      // the state at a settled moment is final. Even an initial caret
+      // starts after bot. Only compiler-generated exception rows are exact.
+      if (!a.exact) {
         const momL = freshMomTemplate(state, k, "l");
         state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
         state.out.push({ tag: "Equal", lhs: rVar, rhs: XR, span: a.span });
@@ -1464,7 +1450,7 @@ function decomposeEmit(
     // falls through
     case "ask":
     case "constrain": {
-      // `^`, and the `_choose` / `_constrain` rows of `?` / `!`
+      // Exact exception rows and the `_choose` / `_constrain` rows of `?` / `!`
       // (plans/v2-choice-components-by-moment.md): emitted at the running
       // anchor, no fresh moment, anchor unchanged. A choice is asked at the
       // moment its rule has reached, and a constraint written next to its
@@ -1511,7 +1497,6 @@ function decomposeEmit(
     for (const t of a.atom.terms) {
       userAtomTerms.push(emitBindingsAndRewrite(t, state, k, a.span));
     }
-    if (isInput) userAtomTerms[0] = SYM_IS_INPUT;
     const userAtom: Atom = { terms: userAtomTerms };
 
     if (a.marker === "ask") {

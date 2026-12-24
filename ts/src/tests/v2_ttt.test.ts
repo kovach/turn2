@@ -1,5 +1,5 @@
 // End-to-end ttt regression: drive the fixture program through three turns
-// by appending choice resolutions to source between fixpoint runs, and
+// by accumulating choice inputs between fixpoint runs, and
 // verify that the count of newly-emitted `eligible` rows decreases as
 // 9 → 8 → 7 across turns 1, 2, 3.
 //
@@ -19,8 +19,7 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
 import { parse } from "../v2/parse.js";
-import { runFixpoint } from "../v2/fixpoint.js";
-import { compressRefs } from "../v2/print.js";
+import { captureChoices, runFixpoint, type ChoiceInput } from "../v2/fixpoint.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturePath = resolve(here, "fixtures/ttt.t");
@@ -30,15 +29,15 @@ const GAS = 500;
 const TUPLE_GAS = 100000;
 const TURNS_TO_PLAY = 3;
 
-let source = baseSource;
+const parsed = parse(baseSource);
+if ("message" in parsed) {
+  throw new Error(`parse error line ${parsed.line}: ${parsed.message}`);
+}
+const choices: ChoiceInput[] = [];
 const optionCounts: number[] = [];
 
 for (let turn = 1; turn <= TURNS_TO_PLAY; turn++) {
-  const parsed = parse(source);
-  if ("message" in parsed) {
-    throw new Error(`parse error line ${parsed.line}: ${parsed.message}`);
-  }
-  const { store, status } = runFixpoint(parsed, GAS, TUPLE_GAS);
+  const { store, status } = runFixpoint(parsed, GAS, TUPLE_GAS, { choices });
 
   assert.equal(status.kind, "active-choices",
     `turn ${turn}: expected status 'active-choices', got '${status.kind}'`);
@@ -53,17 +52,7 @@ for (let turn = 1; turn <= TURNS_TO_PLAY; turn++) {
   assert.ok(comp.options.length > 0,
     `turn ${turn}: no options available; the constraint query produced an empty fringe`);
 
-  // Pick the first option and append a resolution row, mirroring what
-  // web-v2's handleClick does: ^ is <activeTerm> <optionTerm>.
-  const option = comp.options[0]!;
-  const roots = [...comp.activeTerms, ...option];
-  const { bindings, results } = compressRefs(roots, store);
-  const N = comp.activeTerms.length;
-  const lines: string[] = [...bindings];
-  for (let i = 0; i < N; i++) {
-    lines.push(`^ is ${results[i]} ${results[i + N]}`);
-  }
-  source = source + "\n\n" + lines.map((l, i) => (i === 0 ? l : "  " + l)).join("\n") + "\n";
+  choices.push(...captureChoices(store, comp.activeTerms, comp.options[0]!));
 }
 
 assert.deepEqual(optionCounts, [9, 8, 7],

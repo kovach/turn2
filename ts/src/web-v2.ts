@@ -1,11 +1,10 @@
 // v2 editor page. Owns: textarea source, parse/run loop, display-module
-// dispatch, the choices strip, status line. Choice resolutions are appended directly to
-// the source textarea as `= V… (…)` shared bindings + `^ is L R` rows; no
-// side-channel buffer.
+// dispatch, the choices strip and its per-program replay history. Neither
+// choices nor automatic rolls edit the source or trigger a file save.
 
 import { parse } from "./v2/parse.js";
-import { describeErrorStatus, runFixpoint, type FixpointResult } from "./v2/fixpoint.js";
-import { renderTerm, renderTermShallow, compressRefs, tokensEq } from "./v2/print.js";
+import { captureChoices, describeErrorStatus, runFixpoint, type ChoiceInput, type FixpointResult } from "./v2/fixpoint.js";
+import { renderTerm, renderTermShallow, tokensEq } from "./v2/print.js";
 import { renderTuples, renderTimelineH, timelineCollapseKey, momentKey } from "./v2/render-output.js";
 import { Editor } from "./v2/editor.js";
 import { attachSourceLink } from "./v2/source-link.js";
@@ -18,11 +17,10 @@ import type { AccRow } from "./v2/eval.js";
 import { createDefaultDisplay } from "./v2/default-display.js";
 import { displayRows, iconNames } from "./v2/display-rows.js";
 import { TestPanel } from "./v2/test-panel.js";
-import { runV3, ANSWER_PREFIX, type V3EditorResult } from "./v3/bridge.js";
+import { runV3, type V3EditorResult } from "./v3/bridge.js";
 
 // A click intent is an unresolved component plus the chosen option tuple.
-// `activeTerms[i]` should bind to `optionTuple[i]`. `handleClick` reifies
-// this into source via `compressRefs` and inserts at the textarea cursor.
+// `activeTerms[i]` should bind to `optionTuple[i]`.
 interface ClickIntent {
   activeTerms: Term[];
   optionTuple: Term[];
@@ -168,8 +166,7 @@ let currentDisplayName: string | null = null;
 let currentDisplayModule: DisplayModule | null = null;
 const injectedStyles = new Set<string>();
 
-// Last fixpoint store; used by `handleClick` to compress option intents
-// into source-form text. `null` until the first `run()` completes.
+// Last fixpoint store, for inspecting the displayed results.
 let lastStore: Store | null = null;
 // Expanded rules of the last run — needed to decode per-tuple bindings for
 // the editor's live-value notes (plans/v2-live-values-in-editor.md).
@@ -313,13 +310,8 @@ function parseDisplayDirective(source: string): string | null {
   return null;
 }
 
-// `-- gas: <iterations> [<tuples>]` in the same leading block: a program that
-// is known to need more than the session defaults (e.g. a whole game replayed
-// on every click) raises the limits for itself. The header fields still win
-// when they are set higher.
 // `-- engine: v3` in the header comment (or `?engine=v3` in the page URL)
-// runs the program with the v3 evaluator (src/v3/bridge.ts); choices are
-// then saved as `--@` answer lines instead of `^ is` rows.
+// runs the program with the v3 evaluator (src/v3/bridge.ts).
 function parseEngineDirective(source: string): "v2" | "v3" {
   if (new URLSearchParams(location.search).get("engine") === "v3") return "v3";
   for (const line of source.split("\n")) {
@@ -336,6 +328,7 @@ function parseEngineDirective(source: string): "v2" | "v3" {
 // answer lines through it.
 let lastV3: V3EditorResult | null = null;
 
+// `-- gas: <iterations> [<tuples>]` raises the limits for this program.
 function parseGasDirective(source: string): { gas: number; tupleGas: number | null } | null {
   for (const line of source.split("\n")) {
     const t = line.trimStart();
@@ -377,13 +370,16 @@ function setStatus(text: string, isError: boolean): void {
   updateStale();
 }
 
-// Edits don't re-run the program; Ctrl+Enter does (runNow). While the text
+// Edits don't re-run the program; Ctrl+Enter does. While the text
 // differs from the one last run, `body.stale` puts color bars on the panes
 // and the status line says so; undoing back to that text clears it.
 let statusText = "";
 let lastRunText: string | null = null;
 function updateStale(): void {
   const stale = lastRunText !== null && sourceEl.value !== lastRunText;
+  const clicks = lastV3 === null ? groups.length - 1 : v3Answers.length;
+  undoChoiceEl.disabled = stale || clicks === 0;
+  resetChoicesEl.disabled = stale || (clicks === 0 && groups[0]!.length === 0);
   document.body.classList.toggle("stale", stale);
   statusEl.classList.toggle("dirty", stale);
   statusEl.textContent = stale ? `${statusText} · edited, Ctrl+Enter to run` : statusText;
@@ -643,7 +639,7 @@ const tests = new TestPanel({ view: testsViewEl, chip: testsChipEl, button: dbVi
 
 // Episodes the user has collapsed in the timeline, keyed by structural
 // fingerprint (see timelineCollapseKey) so a collapse sticks across the
-// re-evaluations that edits and appended `is` rows trigger. Right-clicking a
+// re-evaluations that edits and choices trigger. Right-clicking a
 // bar toggles its key. Deliberately in-memory only: unlike the theme and the
 // split position, this state is about one program's content, so it does not
 // outlive the page.
@@ -772,84 +768,86 @@ dbViewDatabaseEl.addEventListener("click", () => setDbView("database"));
 dbViewTimelineEl.addEventListener("click", () => setDbView("timeline"));
 dbViewTestsEl.addEventListener("click", () => setDbView("tests"));
 
-// Reify `activeTerms[i] := values[i]` bindings into source: `= V… (…)`
-// shared-binding lines plus one `^ is <term> <value>` row each, appended at
-// the end of the textarea. Shared by user clicks (handleClick) and rng-roll
-// persistence (plans/v2-choice-actors.md).
-// Set while the page edits the source itself (appendIsRows), which runs the
-// program itself, unlike the user's own edits.
-let programmaticEdit = false;
+// Group zero holds rolls before the first click; each following group is
+// one click (possibly several slots) and all rolls up to the next click.
+// v3 instead replays one answer line per click after any authored answers.
+let groups: ChoiceInput[][] = [[]];
+let v3Answers: string[] = [];
+const undoChoiceEl = document.getElementById("undo-choice") as HTMLButtonElement;
+const resetChoicesEl = document.getElementById("reset-choices") as HTMLButtonElement;
 
-function appendIsRows(activeTerms: Term[], values: Term[]): void {
-  if (lastStore === null) return;
-  const N = activeTerms.length;
-  const roots = [...activeTerms, ...values];
-  const { bindings, results } = compressRefs(roots, lastStore);
-  const isLines: string[] = [];
-  for (let i = 0; i < N; i++) isLines.push(`^ is ${results[i]} ${results[i + N]}`);
-  const lines = [...bindings, ...isLines];
-  // One rule: continuation lines are indented (offside rule).
-  appendSourceText("\n\n" + lines.map((l, i) => (i === 0 ? l : "  " + l)).join("\n"));
+// Per tab and file, and only for an exact source match. A playground URL
+// still shares just the program. Storage failure leaves in-memory undo intact.
+function choicesKey(): string {
+  return `v2-choices:${loadedFile ?? (playgroundMode ? "(playground)" : "(detached)")}`;
 }
 
-// A v3 answer: one `--@` comment line (src/v3/bridge.ts), under a header
-// the first time.
-function appendAnswerLine(line: string): void {
-  const has = sourceEl.value.split("\n").some((l) => l.startsWith(ANSWER_PREFIX));
-  const body = sourceEl.value.endsWith("\n") ? "" : "\n";
-  appendSourceText(has ? `${body}${line}` : `${body}\n-- answers: v3 replays these in order; delete lines to step back\n${line}`);
+function restoreChoices(source: string): void {
+  try {
+    const raw = sessionStorage.getItem(choicesKey());
+    if (raw === null) return;
+    const saved = JSON.parse(raw) as { source: string; groups: ChoiceInput[][] };
+    if (saved.source === source && Array.isArray(saved.groups) && saved.groups.length && saved.groups.every(Array.isArray)) {
+      groups = saved.groups;
+    } else sessionStorage.removeItem(choicesKey());
+  } catch { /* ignore */ }
 }
 
-function appendSourceText(text: string): void {
-  // Append to the textarea via execCommand so the edit lands on its undo
-  // history and the "input" listener saves it (PUT / playground URL).
-  const prevStart = sourceEl.selectionStart;
-  const prevEnd = sourceEl.selectionEnd;
-  sourceEl.focus();
-  sourceEl.setSelectionRange(sourceEl.value.length, sourceEl.value.length);
-  const before = sourceEl.value;
-  programmaticEdit = true;
-  // Only into the source: if it couldn't take focus (the Rules view hides
-  // it), execCommand would type into whatever has focus instead.
-  if (document.activeElement === sourceEl) document.execCommand("insertText", false, text);
-  // execCommand needs an editable, focused textarea; when the editor pane is
-  // collapsed or hidden (or the page lacks focus) it does nothing, so append
-  // directly and fire the same "input" listener (this path skips the undo
-  // history).
-  if (sourceEl.value === before) {
-    sourceEl.value = before + text;
-    sourceEl.dispatchEvent(new Event("input"));
+function saveChoices(): void {
+  try {
+    sessionStorage.removeItem(choicesKey());
+    if (groups.length > 1 || groups[0]!.length > 0) {
+      sessionStorage.setItem(choicesKey(), JSON.stringify({ source: lastRunText, groups }));
+    }
+  } catch { /* ignore */ }
+}
+
+undoChoiceEl.addEventListener("click", () => {
+  if (lastV3 !== null) v3Answers.pop();
+  else if (groups.length > 1) {
+    groups.pop();
+    saveChoices();
   }
-  programmaticEdit = false;
-  // Restore the caret to where it was; the insert was at the end, so the
-  // original offsets are unaffected.
-  sourceEl.setSelectionRange(prevStart, prevEnd);
-  // Run here rather than from the input listener, whose event need not
-  // arrive while `programmaticEdit` is set; every GUI's choice, the choices
-  // strip and rng rolls all come through here.
-  scheduleRun();
-}
+  void run("choice");
+});
+resetChoicesEl.addEventListener("click", () => {
+  groups = [[]];
+  v3Answers = [];
+  if (lastV3 === null) saveChoices();
+  void run("choice");
+});
 
 function handleClick(intent: ClickIntent): void {
-  if (lastStore === null) return;
-  if (intent.activeTerms.length !== intent.optionTuple.length) {
-    console.warn("handleClick: activeTerms / optionTuple length mismatch");
-    return;
-  }
+  // A stale display has terms from a different program or store.
+  if (view === null || view.store !== lastStore || lastRunText !== sourceEl.value) return;
+  const { activeTerms, optionTuple } = intent;
+  if (!activeTerms.length || activeTerms.length !== optionTuple.length) return;
   if (lastV3 !== null) {
-    const line = lastV3.answerText(intent.activeTerms, intent.optionTuple);
-    if (line === null) console.warn("handleClick: no v3 component for this choice");
-    else appendAnswerLine(line);
-    return;
+    const line = lastV3.answerText(activeTerms, optionTuple);
+    if (line === null) return;
+    v3Answers.push(line);
+  } else {
+    groups.push(captureChoices(view.store, activeTerms, optionTuple));
+    saveChoices();
   }
-  appendIsRows(intent.activeTerms, intent.optionTuple);
+  void run("choice");
 }
 
-async function run(): Promise<void> {
+let runGeneration = 0;
+async function run(reason: "program" | "choice" = "program"): Promise<void> {
+  const generation = ++runGeneration;
   const userSource = sourceEl.value;
+  const engine = parseEngineDirective(userSource);
+  // Edits undone before Ctrl+Enter don't cost a game. Running a changed
+  // program starts fresh, even if it doesn't parse.
+  if (lastRunText !== userSource) {
+    groups = [[]];
+    v3Answers = [];
+    if (lastRunText === null && engine === "v2") restoreChoices(userSource);
+    else if (lastRunText !== null) saveChoices();
+  }
   lastRunText = userSource;
-  // Scenario tests that use this file re-run on the same text, in a worker.
-  if (loadedFile !== null) void tests.rerun(loadedFile, userSource);
+  if (reason === "program" && loadedFile !== null) void tests.rerun(loadedFile, userSource);
   const parsed = parse(userSource);
   if ("message" in parsed) {
     const msg = `parse error line ${parsed.line}: ${parsed.message}`;
@@ -869,20 +867,22 @@ async function run(): Promise<void> {
   let result: Pick<FixpointResult, "store" | "status" | "iterations" | "rules" | "rngCommits" | "accAt">;
   let v3: V3EditorResult | null = null;
   try {
-    if (parseEngineDirective(userSource) === "v3") {
-      v3 = runV3(parsed, userSource, { tupleGas });
+    if (engine === "v3") {
+      v3 = runV3(parsed, [userSource, ...v3Answers].join("\n"), { tupleGas });
       result = v3;
     } else {
-    // `?lattice` in the page URL: moment-lattice max/min (v2/store.ts).
-    const params = new URLSearchParams(location.search);
-    const lattice = params.has("lattice");
-    // `#acc` rows: demand mode (the default) computes a relation only where
-    // something reads it, so the timeline's acc bars appear only there; the
-    // moment inspector can compute the rest on request (`accAt`).
-    // `?acc=eager` computes every relation at every settled moment (bars
-    // everywhere; slower).
-    const accMode = params.get("acc") === "eager" ? "eager" : "demand";
-    result = runFixpoint(parsed, gas, tupleGas, { lattice, accMode });
+      const params = new URLSearchParams(location.search);
+      const lattice = params.has("lattice");
+      // Eager mode computes every #acc relation at every settled moment.
+      const accMode = params.get("acc") === "eager" ? "eager" : "demand";
+      result = runFixpoint(parsed, gas, tupleGas, { lattice, accMode, choices: groups.flat() });
+      // These rolls are already in the store; no second run needed.
+      const rolls = result.rngCommits;
+      if (rolls.length) {
+        const inputs = captureChoices(result.store, rolls.map(c => c.activeTerm), rolls.map(c => c.value));
+        for (const input of inputs) groups.at(-1)!.push(input);
+        saveChoices();
+      }
     }
   } catch (e) {
     // Compile error from a `#js` body, a `@js(...)` runtime throw, or any
@@ -897,21 +897,6 @@ async function run(): Promise<void> {
   lastStore = store;
   lastRules = result.rules ?? [];
   lastAccAt = result.accAt;
-
-  // Persist rng rolls (plans/v2-choice-actors.md): every `rng` choice the
-  // scheduler committed this run is appended as `^ is` rows — same shape as
-  // a user click — so the roll happens exactly once and survives re-runs.
-  // Gated on the source being unchanged since the run started, so a roll
-  // from a transient mid-typing program is discarded rather than persisted.
-  // The append fires the input listener, which re-runs; the appended rows
-  // then resolve the terms before the scheduler sees them, so the loop
-  // terminates.
-  if (result.rngCommits.length > 0 && sourceEl.value === userSource) {
-    appendIsRows(
-      result.rngCommits.map((c) => c.activeTerm),
-      result.rngCommits.map((c) => c.value),
-    );
-  }
 
   renderDbPane(store);
   link.update(parsed.rules);
@@ -953,6 +938,7 @@ async function run(): Promise<void> {
   const displayName = parseDisplayDirective(userSource);
   updateFileNameDisplay(displayName);
   const display = await loadDisplay(displayName);
+  if (generation !== runGeneration) return;
   if (status.kind === "empty-fringe-error" || status.kind === "late-constraint-error") {
     showRunError(describeErrorStatus(store, status) ?? status.kind);
     return;
@@ -967,22 +953,6 @@ async function run(): Promise<void> {
     accAt: result.accAt,
   };
   renderView();
-}
-
-// Debounced run, for edits the page makes itself (appended `is` rows from a
-// choice click or an rng roll), which re-run like before.
-let runTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleRun(): void {
-  if (runTimer !== null) clearTimeout(runTimer);
-  runTimer = setTimeout(() => {
-    runTimer = null;
-    void run();
-  }, 150);
-}
-
-function runNow(): void {
-  if (runTimer !== null) { clearTimeout(runTimer); runTimer = null; }
-  void run();
 }
 
 // The rules view follows edits by parsing only (cheap), not running.
@@ -1002,11 +972,11 @@ function scheduleRulesRefresh(): void {
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
   ev.preventDefault();
-  runNow();
+  void run();
 }, true);
 
 sourceEl.addEventListener("input", () => {
-  if (!programmaticEdit) updateStale();
+  updateStale();
   scheduleRulesRefresh();
   if (playgroundMode) updatePlaygroundUrl();
   else schedulePut();

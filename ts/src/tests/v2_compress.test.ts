@@ -65,7 +65,7 @@ function ok(input: string) {
   const { store } = runFixpoint(ok(src));
   const rowRefs: Term[] = store.tuples.map((t) => tupleRef(store, t.atom));
   const { bindings, results } = compressRefs(rowRefs, store);
-  const block = [...bindings, `^ is ${results[0]} ${results[1]}`]
+  const block = [...bindings, `+pair ${results[0]} ${results[1]}`]
     .map((l, i) => (i === 0 ? l : "  " + l)).join("\n");
   // Parse the block standalone.
   const reparsed = parse(block);

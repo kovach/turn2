@@ -11,7 +11,7 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { parse } from "./v2/parse.js";
 import { expand, expandStages } from "./v2/expand.js";
-import { describeErrorStatus, runFixpoint } from "./v2/fixpoint.js";
+import { describeErrorStatus, runFixpoint, type ChoiceInput } from "./v2/fixpoint.js";
 import { renderProgram } from "./v2/print-ir.js";
 import { renderTimelineAscii } from "./v2/timeline.js";
 import { formatCostReport, formatJoinReport } from "./v2/stats.js";
@@ -68,6 +68,7 @@ ${STAGE_HELP}
     --pretty          readable rendering: short var names, folded identity steps, no keywords
   filters AND-combine; not valid with --stage eval.
 
+  --choices <file.json> (eval only): replay answers from replay-choices.ts.
   --out applies to the eval stage only (default: tuples).
   --lattice (eval only): max/min of incomparable moments build lattice-node
     moments instead of failing the match.
@@ -81,6 +82,7 @@ ${STAGE_HELP}
 export type EvalFormat = "tuples" | "timeline" | "debug";
 
 export interface RunOptions {
+  choices?: readonly ChoiceInput[];
   gas: number;
   tupleGas: number;
   out: EvalFormat;
@@ -144,6 +146,7 @@ function rulesForStage(stage: Exclude<Stage, "eval">, parsed: Program): Rule[] {
 export function runStage(stage: Stage, parsed: Program, opts: RunOptions, source?: string): string {
   if (stage === "eval") {
     const { store, status } = runFixpoint(parsed, opts.gas, opts.tupleGas, {
+      choices: opts.choices ?? [],
       lattice: opts.lattice,
       accMode: opts.accEager ? "eager" : "demand",
       stats: opts.joinStats,
@@ -229,6 +232,14 @@ function main(argv: string[]): void {
         stage = v;
         break;
       }
+      case "--choices": {
+        const path = argv[++i];
+        if (!path) fail(`missing --choices file\n\n${USAGE}`);
+        const inputs: unknown = JSON.parse(readFileSync(path, "utf8"));
+        if (!Array.isArray(inputs)) fail("--choices expects a JSON array");
+        opts.choices = inputs;
+        break;
+      }
       case "--gas": {
         const v = Number(argv[++i]);
         if (!Number.isFinite(v)) fail(`bad --gas value\n\n${USAGE}`);
@@ -296,6 +307,7 @@ function main(argv: string[]): void {
     }
   }
 
+  if (stage !== "eval" && opts.choices) fail("--choices applies to eval only");
   if (stage === "eval" && (hasFilter(opts) || opts.lines || opts.pretty)) {
     fail(`--rule/--emits/--matches/--lines/--pretty apply to rule-list stages, not eval\n\n${USAGE}`);
   }

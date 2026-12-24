@@ -5,8 +5,7 @@
 import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
 import { expand } from "../v2/expand.js";
-import { runFixpoint } from "../v2/fixpoint.js";
-import { compressRefs } from "../v2/print.js";
+import { captureChoices, runFixpoint } from "../v2/fixpoint.js";
 import type { Term } from "../v2/term.js";
 import type { Store } from "../v2/store.js";
 import type { RuleAtom } from "../v2/types.js";
@@ -52,14 +51,6 @@ function varNameOf(term: Term, store: Store): string {
   const last = t.atom.terms[t.atom.terms.length - 1];
   if (last?.tag !== "Symbol") return "?";
   return last.name.startsWith(":") ? last.name.slice(1) : last.name;
-}
-
-// Reify one commit as appendable source, same shape as web-v2's
-// appendIsRows: `= V… (…)` shared bindings + `^ is <term> <value>`.
-function isRowSource(store: Store, activeTerm: Term, value: Term): string {
-  const { bindings, results } = compressRefs([activeTerm, value], store);
-  const lines = [...bindings, `^ is ${results[0]} ${results[1]}`];
-  return "\n\n" + lines.map((l, i) => (i === 0 ? l : "  " + l)).join("\n");
 }
 
 const throwingRandom = (): number => {
@@ -185,7 +176,7 @@ picked C
   console.log("PASS: all-rng component auto-resolves uniformly; you halts");
 }
 
-// 6) Persistence round-trip: appending the reported commit as `^ is` rows
+// 6) Persistence round-trip: supplying the reported commit as input
 //    reproduces the run without calling random() again.
 {
   const src = `
@@ -208,8 +199,8 @@ picked C
   assert.equal(r1.rngCommits.length, 1);
   const c = r1.rngCommits[0]!;
   const val = renderTerm(r1.store, c.value);
-  const src2 = src + isRowSource(r1.store, c.activeTerm, c.value);
-  const r2 = runFixpoint(ok(src2), 200, 5000, { random: throwingRandom });
+  const choices = captureChoices(r1.store, [c.activeTerm], [c.value]);
+  const r2 = runFixpoint(ok(src), 200, 5000, { choices, random: throwingRandom });
   assert.equal(r2.status.kind, "done", `round-trip status: ${r2.status.kind}`);
   assert.equal(r2.rngCommits.length, 0, "persisted roll must not re-roll");
   const resolved2 = listTuples(r2.store).filter((t) => t.startsWith("resolved "));
@@ -248,8 +239,8 @@ turn
   // the narrowed options {c2, c3}.
   const aIdx = comp1.activeTerms.findIndex((t) => varNameOf(t, r1.store) === "A");
   const c1Val = comp1.options.find((row) => renderTerm(r1.store, row[aIdx]!) === "c1")![aIdx]!;
-  const src2 = src + isRowSource(r1.store, comp1.activeTerms[aIdx]!, c1Val);
-  const r2 = runFixpoint(ok(src2), 200, 5000, { random: () => 0 });
+  const choices = captureChoices(r1.store, [comp1.activeTerms[aIdx]!], [c1Val]);
+  const r2 = runFixpoint(ok(src), 200, 5000, { choices, random: () => 0 });
   assert.equal(r2.status.kind, "done", `phase2 status: ${r2.status.kind}`);
   assert.equal(r2.rngCommits.length, 1);
   const bVal = renderTerm(r2.store, r2.rngCommits[0]!.value);
@@ -348,6 +339,17 @@ function picksOf(src: string, random?: () => number): string {
   const c = picksOf(seededSrc(13));
   assert.notEqual(a, c, "different seed should give a different pick sequence");
   console.log("PASS: + rng-seed makes rolls deterministic per seed");
+}
+
+// Persisting a prefix must not restart the seeded stream for future rolls.
+{
+  const p = ok(seededSrc(7));
+  const r = runFixpoint(p);
+  const first = r.rngCommits[0]!;
+  const choices = captureChoices(r.store, [first.activeTerm], [first.value]);
+  const resumed = runFixpoint(p, 400, 5000, { choices: JSON.parse(JSON.stringify(choices)) });
+  assert.equal(resumed.rngCommits.length, 2);
+  assert.deepEqual(listTuples(resumed.store), listTuples(r.store));
 }
 
 // 11) An explicitly passed options.random overrides the program seed.

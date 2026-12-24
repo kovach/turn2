@@ -65,7 +65,7 @@ export function renderTerm(store: Store, term: Term): string {
 //
 // A hashcons token (`*17`) identifies a term only within one run: it is an
 // allocation counter, so it shifts whenever the program is re-evaluated over
-// different content — a user edit, or an `is` row appended by a click. What
+// different content — a user edit, or an answer replayed after a click. What
 // IS stable is the *body* the evaluator built: an emitted tuple's trailing id
 // slot fingerprints its firing structurally (rule name, atom index, chain of
 // enclosing moments — see `freshIdTemplate` in expand.ts), so two runs that

@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parse } from "../v2/parse.js";
-import { runFixpoint } from "../v2/fixpoint.js";
+import { captureChoices, runFixpoint } from "../v2/fixpoint.js";
 import { timelineCollapseKey } from "../v2/render-output.js";
-import { compressRefs, renderAtom } from "../v2/print.js";
+import { renderAtom } from "../v2/print.js";
 import { layoutTimeline, DEFAULT_OPTS, type TimelineOpts, type TimelineLayout } from "../v2/timeline.js";
 import { addOrder, addTuple, createStore, intern } from "../v2/store.js";
 import type { Term } from "../v2/term.js";
@@ -226,9 +226,7 @@ for (const f of layout.facts) {
 }
 console.log("PASS: bars/facts carry source-line provenance");
 
-// Sidebar rows (is/constrain tuples) carry the source line too. `is` rows can
-// only come from the choice harness's appended `^ is C V` (a rule cannot emit
-// `is`), so resolve a real choice: run once, append the harness row, rerun.
+// Only constraints have source locations; `is` rows come from choice inputs.
 const sidebarBase = `
 + opt a
   ~ t
@@ -241,35 +239,20 @@ if ("message" in sidebarPhase1) {
 const sidebarR1 = runFixpoint(sidebarPhase1, 200, 5000);
 assert.equal(sidebarR1.status.kind, "active-choices", "sidebar fixture should ask a choice");
 if (sidebarR1.status.kind !== "active-choices") throw new Error("unreachable");
-const sidebarIs = compressRefs(
-  [sidebarR1.status.choices[0]!.activeTerms[0]!, { tag: "Symbol", name: "a" }],
-  sidebarR1.store,
-);
-const sidebarIsLines = [...sidebarIs.bindings, `^ is ${sidebarIs.results[0]} ${sidebarIs.results[1]}`];
-const sidebarSrc = sidebarBase + "\n" + sidebarIsLines.map((l, i) => (i === 0 ? l : "  " + l)).join("\n") + "\n";
-const sidebarParsed = parse(sidebarSrc);
-if ("message" in sidebarParsed) {
-  throw new Error(`sidebar parse error line ${sidebarParsed.line}: ${sidebarParsed.message}`);
-}
+const sidebarChoice = sidebarR1.status.components[0]!;
+const sidebarAnswers = captureChoices(sidebarR1.store, sidebarChoice.activeTerms, sidebarChoice.options[0]!);
 const sidebarLayout = layoutTimeline(
-  runFixpoint(sidebarParsed, 200, 5000).store,
+  runFixpoint(sidebarPhase1, 200, 5000, { choices: sidebarAnswers }).store,
   { ...DEFAULT_OPTS, laneMode: "tree" },
   () => 0,
 );
-assert.ok(sidebarLayout.sidebar.length > 0, "expected an `is` sidebar section");
-assert.ok(
-  sidebarLayout.sidebar.some((sec) => sec.rows.some((r) => r.label.includes("↦"))),
-  "expected the installed `is` row in the sidebar",
-);
-for (const section of sidebarLayout.sidebar) {
-  for (const row of section.rows) {
-    assert.ok(
-      row.span !== undefined && row.span.line >= 1,
-      `sidebar row "${row.label}" has no source span`,
-    );
-  }
-}
-console.log("PASS: sidebar rows carry source-span provenance");
+const sidebarRows = sidebarLayout.sidebar.flatMap((section) => section.rows);
+const resolution = sidebarRows.find((row) => row.label.includes("↦"));
+assert.ok(resolution, "expected the installed `is` row in the sidebar");
+assert.equal(resolution.span, undefined, "a supplied answer has no source span");
+const constraint = sidebarRows.find((row) => row !== resolution);
+assert.equal(constraint?.span?.line, 4, "the constraint links to its source line");
+console.log("PASS: sidebar distinguishes choice inputs from source constraints");
 
 // --- Collapsed intervals (`opts.collapsed`) ---
 const collapseSrc = `
@@ -352,13 +335,13 @@ assert.ok(innerLabels.some((l) => l.startsWith("cleanup")), "cleanup is a siblin
 assert.ok(innerLabels.some((l) => l.startsWith("turn")), "turn contains action and should survive");
 console.log("PASS: collapsed intervals hide contained episodes and interior facts");
 
-// Co-extensive episodes (`~a, ^b` emits two bars over one interval) collapse
+// Co-extensive episodes (two bars over one interval) collapse
 // as a unit: collapsing either folds both into one stand-in, which is labeled
 // with the episode that was collapsed and carries its tuple, so right-clicking
 // it expands them all again.
 //
 // Built by hand: the source form `~a, ^b` no longer makes `b` co-extensive
-// with `a` (a non-initial `^` mints a fresh left end —
+// with `a` (`^` mints a fresh left end —
 // plans/v2-caret-fresh-left.md §2), and no surface form does any more.
 {
   const dupStore = createStore();
@@ -424,7 +407,7 @@ console.log("PASS: collapsed intervals hide contained episodes and interior fact
 }
 
 // --- Collapse keys survive re-evaluation ---
-// The editor re-runs the program on every edit, and appends an `^ is …` row
+// The editor re-runs the program on every edit and supplies choice inputs
 // when the user resolves a choice. Hashcons ids shift across those runs, so
 // the collapse key must not depend on them: an episode that still derives the
 // same way must keep its key, or the timeline would silently expand.
@@ -433,6 +416,7 @@ console.log("PASS: collapsed intervals hide contained episodes and interior fact
   // component genuinely has an option — a zero-option component would now
   // resolve dead instead of surfacing (v2_dead_choice.test.ts).
   const choiceSrc = `
+#def start
 ~game
   + cell c1
   ? C
@@ -463,27 +447,28 @@ pick C
   assert.ok(before.has("game"), `expected a game episode; got ${[...before.keys()].join(", ")}`);
   assert.ok(before.has("pick"), `expected a pick episode; got ${[...before.keys()].join(", ")}`);
 
-  // Resolve the choice the way web-v2's click handler does: reify the active
-  // term with `compressRefs` (raw `*<token>` wouldn't survive the re-run —
-  // that token shift is exactly why the collapse key can't use one) and append
-  // an `^ is` row.
-  const choice = r1.status.choices[0]!;
-  const { bindings, results } = compressRefs([choice.activeTerms[0]!], r1.store);
-  const p2 = parse(`${choiceSrc}\n${bindings.join("\n")}\n^ is ${results[0]} c1\n`);
-  if ("message" in p2) throw new Error(`resolved parse error: ${p2.message}`);
-  const r2 = runFixpoint(p2, 200, 5000);
+  const comp = r1.status.components[0]!;
+  const choices = captureChoices(r1.store, comp.activeTerms, comp.options[0]!);
+  const r2 = runFixpoint(p1, 200, 5000, { choices });
+  assert.equal(r2.status.kind, "done");
   const after = keysOf(r2.store);
 
   for (const name of ["game", "pick"]) {
     assert.equal(
       after.get(name), before.get(name),
-      `the ${name} episode's collapse key must survive the appended \`is\` row`,
+      `the ${name} episode's collapse key must survive choice replay`,
     );
   }
-  // The hashcons tokens did move — that shift is what the old atom-rendered
-  // key tripped over.
+  // Replay alone need not shift tokens. An unrelated edit changes allocation
+  // order without renaming the `start` rule that derives both episodes.
+  const edited = parse(`+ unrelated (extra term)\n\n${choiceSrc}`);
+  if ("message" in edited) throw new Error(edited.message);
+  const r3 = runFixpoint(edited, 200, 5000, { choices });
+  assert.equal(r3.status.kind, "done");
+  const editedKeys = keysOf(r3.store);
+  for (const name of ["game", "pick"]) assert.equal(editedKeys.get(name), before.get(name));
   assert.notEqual(
-    renderAtom(r2.store, r2.store.tuples.find((t) => {
+    renderAtom(r3.store, r3.store.tuples.find((t) => {
       const h = t.atom.terms[0];
       return h?.tag === "Symbol" && h.name === "pick";
     })!.atom),
@@ -491,7 +476,7 @@ pick C
       const h = t.atom.terms[0];
       return h?.tag === "Symbol" && h.name === "pick";
     })!.atom),
-    "this fixture is only meaningful while the appended row shifts pick's token",
+    "this fixture is only meaningful while the edit shifts pick's token",
   );
 
   // Sanity: the key is a fixed-size fingerprint, not an expansion of the id
@@ -500,7 +485,7 @@ pick C
     /^[0-9a-f]{16}$/.test(after.get("pick")!),
     `collapse keys must be a 64-bit fingerprint; got ${after.get("pick")}`,
   );
-  console.log("PASS: collapse keys survive an appended `is` resolution");
+  console.log("PASS: collapse keys survive choice replay");
 }
 
 // ===== Point bars (tuples at `[m, m]`) =======================================
