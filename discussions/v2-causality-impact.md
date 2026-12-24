@@ -36,7 +36,7 @@ For example, the damage calculation is a good model for the new semantics. Each 
 | Spirit file and lines | Dependence and result |
 |---|---|
 | Breath 128, Keeper 38/49, Lure 18, Ocean 16, Serpent 28, Shroud 124, Volcano 56, Wildfire 95 | Nine sites in eight files add `!` by reading a later episode carrying a choice handle. Narrowing advances past `?`. All eight programs report `late-constraint-error`. The first error can mask later ones. |
-| Green 31/39 | The answer to `choke-ask` is meant to affect a sibling Ravage or Build, not just the inside of the ask episode. Seed 7 misses this. With seed 1 the old run has `choke l2`; the new run builds in `l2` instead. Seeds 3 and 6 also lose `choke l2`. |
+| Green 31/39 | The answer to `choke-ask` is meant to affect a sibling Ravage or Build, not just the inside of the ask episode. Seed 7 misses this. With seed 1 the old run has `choke l2`; the new run builds in `l2` instead. Seeds 3 and 6 also lose `choke l2`. In a separate stress test with RNG fixed at zero (always take the first alternative), baseline Green finishes but the variant exhausts its budget of 3,000 iterations / 30,000 tuples. This does not establish a cycle. |
 | Vengeance 43 | The optional override of Disease stops working: `plague-build l1` becomes `remove-one l1 disease` on seed 7. |
 | Trickster 42/44/46, 66/68/72 | An inner action is recorded in the power, then consulted in its phase before `>use-power`. Narrowing to the inner action or its view leaves no room after the outer power. Seed 7 loses `flair trickster l1` and the payment. |
 | Wildfire 39/43/47/51 | Movement is observed from a containing phase. Narrowing changes the extent of the following effects. Not isolated dynamically because of the choice error at 95. |
