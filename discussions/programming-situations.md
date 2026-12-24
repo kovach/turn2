@@ -1,3 +1,9 @@
+> **Prompt**
+>
+> how can you explain/justify the semantic features? what do you think are the core goals of this language’s designer, if you consider it as a work in progress?
+
+**Response from astra-6.3**
+
 I think the most interesting way to understand Turn is to take seriously the distinction, mentioned in the README, between **programming algorithms and programming situations**.
 
 If I were reconstructing the designer's intentions from the language itself, I would say that Turn is an attempt to discover what programming would look like if its fundamental subject matter were *what happens, under what circumstances, and with what consequences*, rather than *what operations a machine should perform*.
