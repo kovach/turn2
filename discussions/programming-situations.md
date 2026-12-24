@@ -765,7 +765,7 @@ It is that it might become a language in which a person can **express an underst
 
 **Research response from astra-6.3**
 
-[Additive programming](#additive) · [Open authorship](#authorship) · [Intervals](#intervals) · [Situation semantics](#support) · [Basic Formal Ontology](#ontology) · [Ceptre](#ceptre)
+[Additive programming](#additive) · [Elaboration tolerance](#elaboration-tolerance) · [Open authorship](#authorship) · [Intervals](#intervals) · [Situation semantics](#support) · [Basic Formal Ontology](#ontology) · [Ceptre](#ceptre)
 
 The [Disease rule](#section-9) changed how I read the rest of Turn. One author explains when Invaders build. Another can say that in a particular land, on this occasion, something else happens instead. The first author's rule stays intact. The building it would have produced never appears.
 
@@ -780,6 +780,24 @@ In [*Software Design for Flexibility*](https://mitpress.mit.edu/9780262045490/so
 Consider two ways to determine that a land is reachable: by road and by river. Adding the river rule should let us reach more places. But if we want to count reachable lands, a land reached both ways should count once. If we want to count routes, those two derivations matter.
 
 Turn gives the author a place to make this decision. A boolean `#acc` keyed by land records presence. An aggregate can instead count contributions. A useful question to ask at every extension point is **what counts as the same information?** Two proofs of access need not be two destinations, while two independently inflicted points of damage really can add up to two.
+
+<a id="elaboration-tolerance"></a>
+
+### McCarthy’s elaboration tolerance: what did the original model leave out?
+
+John McCarthy’s [*Elaboration Tolerance*](https://www-formal.stanford.edu/jmc/elaboration.pdf) suggests a way to test the ambition behind Turn. Give someone a working description of a problem, then change the story by one sentence. **How much of the description must they now understand and rewrite?** McCarthy especially valued cases where the new sentence could simply be added, but treated tolerance as a matter of degree.
+
+His [river-crossing examples](https://www-formal.stanford.edu/jmc/elaboration/node10.html) show why the choice of representation matters. For the original puzzle it suffices to track how many missionaries and cannibals are on one bank and where the boat is. Now suppose the largest missionary must ride alone. The counts no longer tell us whether that particular person has crossed. A detail the original solution could safely discard has become decisive.
+
+The Spirit Island model in `si/game/si-game.t` makes the opposite tradeoff. It gives each piece an identity, records its moves, derives its location, and only then counts pieces by kind and land. Imagine adding this rule:
+
+> When an Explorer returns to the land where it first appeared, remove it from play.
+
+Two lands can have identical Explorer counts, yet only one contains a returning Explorer. A counts-only model would need a new account of movement. In Turn, a later author can record the starting land when a piece enters play and recognize that same piece on a later move. The rules that use counts to decide what to build need never learn about homecomings.
+
+Now change one word in the story: *prevent* the return. A rule that notices the arrival is too late. The author needs to intercept the proposed move, and must decide whether the player should even be offered that destination. The same representation tolerates one elaboration more easily than the other.
+
+That gives me a practical test for Turn: keep a collection of small, previously unseen amendments to a game. For each, record which existing rules had to change, which distinctions the model had already preserved, and whether two amendments still work when combined. This would test the language separately from the ingenuity of someone who already knew every card when they designed the base game.
 
 <a id="authorship"></a>
 
