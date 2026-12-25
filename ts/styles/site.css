@@ -4,8 +4,6 @@
   --muted: #526960;
   --line: #cdd2c5;
   --accent: #b4452b;
-  --serif: Georgia, "Times New Roman", serif;
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   color: var(--ink);
   background: var(--paper);
   font:
@@ -54,7 +52,7 @@ header {
   gap: 12px;
 }
 .small {
-  font: 600 12px/1.5 var(--mono);
+  font: 600 12px/1.5 monospace;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
