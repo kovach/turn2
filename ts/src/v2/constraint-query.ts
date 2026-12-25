@@ -7,11 +7,8 @@
 //   3. Read `constrain` rows; build a bipartite graph between unresolved
 //      active terms and the constrain rows that mention them (recursively
 //      walking each row's wrapped atom).
-//   4. Form components per ask moment
-//      (plans/v2-choice-components-by-moment.md): a component holds terms
-//      asked at one blocked moment `m` and the constrain rows at `m` whose
-//      unresolved terms were all asked there. A row that also mentions a
-//      term asked later belongs to the later moment and waits for it.
+//   4. Group by decision point: a legacy ask's start or a named
+//      interval's deadline. Contributions can have narrower windows.
 //   5. For each component, lift the constrain rows into a conjunctive query
 //      over store.byHead, replacing active and existential subterms with
 //      substitution slots; collect the joint bindings of active terms as
@@ -25,7 +22,7 @@
 
 import type { Atom, Term } from "./term.js";
 import type { Actor, BlockedChoose, ComponentOptions } from "./types.js";
-import { maxActor } from "./types.js";
+import { choiceMoment, maxActor } from "./types.js";
 import { refTagOf } from "./hashcons.js";
 import {
   candidatesByHead,
@@ -33,6 +30,7 @@ import {
   internAtom,
   intervalContains,
   lessEq,
+  lessThan,
   tokenOf,
   type Store,
 } from "./store.js";
@@ -48,13 +46,8 @@ export type ComputeComponentsResult =
   | { kind: "empty-fringe-error"; choice: BlockedChoose; activeTerm: Term; deferredOnly: boolean }
   | ({ kind: "late-constraint-error" } & ConstraintPlacementError);
 
-// A `_constrain` row that does not sit at the ask moment of the choice
-// terms it mentions (plans/v2-choice-components-by-moment.md):
-//  - "late": the row's moment is not the ask moment of any term it mentions
-//    (an anchor-advancing atom sits between the `?` and the `!`).
-//  - "entangled": it mentions a term whose ask moment is not at or below the
-//    row's moment — choices asked at incomparable moments, which have no
-//    temporal order to be resolved in.
+// A late contribution has no remaining target. An entangled one escapes
+// a decision window or relates open slots with different deadlines.
 export interface ConstraintPlacementError {
   rowIndex: number;
   activeTerm: Term;
@@ -258,21 +251,18 @@ interface ConstrainRow {
   // Active tokens this row touches (unioned across subs, against the
   // post-`is`-substitution sub atoms).
   touched: Set<number>;
-  // The constrain row's stored left endpoint: the moment it was emitted
-  // at. A row belongs to the component at this moment, and must sit at the
-  // ask moment of the terms it mentions (`checkRowPlacement`). Its right
-  // endpoint is not consulted.
-  l: Term;
+  // Set by placement, independently of the registration window.
+  moment: Term;
   // Every choice term the row mentions, resolved or not (tokens, from the
   // row's atom *before* `is` substitution).
   mentions: Set<number>;
 }
 
-// Ask moment of every choice term: the left endpoint of the `_choose` row
-// that owns it, resolved or not. A choice term is a compound top-level term
-// of a choose row's wrapped atom (scheduler.ts `collectActiveTerms`).
-function gatherAskMoments(store: Store): Map<number, Term> {
-  const out = new Map<number, Term>();
+// Include resolved slots: replay and partial answers must not change the
+// placement of obligations registered before a decision closed.
+interface Decision { start: Term; moment: Term; }
+function gatherDecisions(store: Store): Map<number, Decision> {
+  const out = new Map<number, Decision>();
   for (const idx of candidatesByHead(store, "_choose")) {
     const t = store.tuples[idx]!;
     const wrapped = t.atom.terms[2];
@@ -284,55 +274,52 @@ function gatherAskMoments(store: Store): Map<number, Term> {
         || (term.tag === "Ref" && store.hash.refToAtom.has(term.id));
       if (!compound) continue;
       const tok = tokenOf(store, term);
-      if (!out.has(tok)) out.set(tok, t.l);
+      if (!out.has(tok)) out.set(tok, { start: t.l, moment: choiceMoment(t) });
     }
   }
   return out;
 }
 
-// Rows already judged well-placed, per store: placement never changes (ask
-// moments are fixed and the order only grows), and an ill-placed row ends
-// the run.
-const placedRows = new WeakMap<Store, Set<number>>();
-
-// A row must sit at the ask moment of the latest choice term it mentions,
-// with every other mentioned term asked at or below that moment.
+// Determine the target from the actual registration window, never by
+// asserting new order edges. An earlier decision can supply a parameter;
+// every still-open slot must cover the window and close at the same time.
 function checkRowPlacement(
   store: Store,
   row: ConstrainRow,
-  askByTok: Map<number, Term>,
+  decisions: Map<number, Decision>,
   termOf: (tok: number) => Term,
 ): ConstraintPlacementError | null {
-  let done = placedRows.get(store);
-  if (done === undefined) { done = new Set(); placedRows.set(store, done); }
-  if (done.has(row.rowIndex)) return null;
-  const rowTok = tokenOf(store, row.l);
-  let atRow: number | null = null;
+  const { l, r } = store.tuples[row.rowIndex]!;
+  let target: Term | undefined;
   for (const tok of row.mentions) {
-    const ask = askByTok.get(tok)!;
-    if (tokenOf(store, ask) === rowTok) { atRow = tok; continue; }
-    if (!lessEq(store, ask, row.l)) {
+    const { start, moment } = decisions.get(tok)!;
+    const named = tokenOf(store, start) !== tokenOf(store, moment);
+    if (named && lessEq(store, moment, l)) continue; // already closed
+    if (!named && lessThan(store, moment, l)) continue;
+    const valid = named
+      ? lessThan(store, l, moment) && intervalContains(store, start, moment, l, r)
+      : tokenOf(store, moment) === tokenOf(store, l);
+    if (!valid || (target && tokenOf(store, target) !== tokenOf(store, moment))) {
       return { rowIndex: row.rowIndex, activeTerm: termOf(tok), reason: "entangled" };
     }
+    target = moment;
   }
-  if (atRow === null && row.mentions.size > 0) {
+  if (!target && row.mentions.size) {
     const first = row.mentions.values().next().value as number;
     return { rowIndex: row.rowIndex, activeTerm: termOf(first), reason: "late" };
   }
-  done.add(row.rowIndex);
+  if (target) row.moment = target;
   return null;
 }
 
-// Placement check over every `_constrain` row in the store, for the end of a
-// run: a row whose choices were all resolved before they ever surfaced (saved
-// `is` rows) is never looked at by `computeComponents`.
+// Catch contributions that arrive after the last decision has closed.
 export function checkConstrainPlacement(store: Store): ConstraintPlacementError | null {
-  const askByTok = gatherAskMoments(store);
-  if (askByTok.size === 0) return null;
+  const decisions = gatherDecisions(store);
+  if (decisions.size === 0) return null;
   const termByTok = new Map<number, Term>();
-  const rows = gatherConstrainRows(store, new Set(), new Map(), new Set(), askByTok, termByTok);
+  const rows = gatherConstrainRows(store, new Set(), new Map(), new Set(), decisions, termByTok);
   for (const row of rows) {
-    const err = checkRowPlacement(store, row, askByTok, (tok) => termByTok.get(tok)!);
+    const err = checkRowPlacement(store, row, decisions, (tok) => termByTok.get(tok)!);
     if (err !== null) return err;
   }
   return null;
@@ -343,7 +330,7 @@ function gatherConstrainRows(
   activeSet: Set<number>,
   boundValues: Map<number, Term>,
   existSet: Set<number>,
-  askByTok: Map<number, Term>,
+  decisions: Map<number, Decision>,
   mentionedTerms: Map<number, Term>,
 ): ConstrainRow[] {
   const out: ConstrainRow[] = [];
@@ -373,7 +360,7 @@ function gatherConstrainRows(
       if (innerTerm === undefined) continue;
       const rawInner = unwrapAtom(innerTerm, store);
       if (rawInner === null) continue;
-      collectMentions(rawInner, store, askByTok, mentions, mentionedTerms);
+      collectMentions(rawInner, store, decisions, mentions, mentionedTerms);
       const inner = boundValues.size === 0
         ? rawInner
         : substResolvedAtom(rawInner, boundValues, store);
@@ -385,23 +372,23 @@ function gatherConstrainRows(
     // Rows touching no unresolved term stay in the list for the placement
     // check; component building skips them.
     if (touched.size === 0 && mentions.size === 0) continue;
-    out.push({ rowIndex: idx, subs, touched, l: t.l, mentions });
+    out.push({ rowIndex: idx, subs, touched, moment: t.l, mentions });
   }
   return out;
 }
 
 // Walk `atom` like `collectActiveAndExistTokens`, collecting every choice
-// term (a key of `askByTok`) it mentions.
+// term (a key of `decisions`) it mentions.
 function collectMentions(
   atom: Atom,
   store: Store,
-  askByTok: Map<number, Term>,
+  decisions: Map<number, Decision>,
   out: Set<number>,
   terms: Map<number, Term>,
 ): void {
   function walk(term: Term): void {
     const tok = tokenOf(store, term);
-    if (askByTok.has(tok)) {
+    if (decisions.has(tok)) {
       out.add(tok);
       if (!terms.has(tok)) terms.set(tok, term);
       return;
@@ -466,16 +453,14 @@ function collectActiveAndExistTokens(
 interface RawComponent {
   members: Set<number>;       // active-term tokens in this component
   rows: ConstrainRow[];
-  // The moment every member was asked at and every row sits at
-  // (plans/v2-choice-components-by-moment.md). Every sub-atom is evaluated
-  // against it.
+  // All members resolve here; individual contributions may be earlier.
   moment: Term;
 }
 
 function buildComponents(
   activeSet: Set<number>,
   rows: ConstrainRow[],
-  askByTok: Map<number, Term>,
+  decisions: Map<number, Decision>,
 ): RawComponent[] {
   // term -> rows incident to it
   const incident = new Map<number, ConstrainRow[]>();
@@ -517,9 +502,7 @@ function buildComponents(
       frontier = next;
     }
     for (const k of members) visited.add(k);
-    // Ready rows only connect terms asked at one moment, so any member's
-    // ask moment is the component's.
-    components.push({ members, rows: compRows, moment: askByTok.get(start)! });
+    components.push({ members, rows: compRows, moment: decisions.get(start)!.moment });
   }
   return components;
 }
@@ -540,10 +523,7 @@ function runComponent(
   const activeTerms = activeKeys.map((k) => termByTok.get(k)!);
   const actors = activeKeys.map((k) => actorByTok.get(k) ?? "you");
 
-  // The component's moment — the ask moment of its terms, which is also
-  // where every one of its rows sits. Acc rows there exist: when a `!(...)`
-  // reads an acc relation, the acc handler demands every `_constrain` row's
-  // moment and computes it before the walk lets components surface (acc.ts).
+  // Snapshot the world at resolution, not at registration.
   const M = comp.moment;
 
   const seen = new Set<string>();
@@ -629,6 +609,9 @@ function runComponent(
     }
     for (const cidx of candidatesByHead(store, headTerm.name)) {
       const cand = store.tuples[cidx]!;
+      // Replay can commit one slot at a time. Answers at this very
+      // deadline are substitutions, not new facts in its input snapshot.
+      if (headTerm.name === "is" && tokenOf(store, cand.l) === tokenOf(store, M)) continue;
       // Stored candidates carry the universal trailing id slot; the
       // sub-atom doesn't. Match the user-facing prefix and ignore the
       // trailing id.
@@ -802,10 +785,7 @@ function childrenOf(term: Term, store: Store): readonly Term[] | null {
 export function computeComponents(
   store: Store,
   blocked: BlockedChoose[],
-  // Restrict surfaced components to those reachable (via shared
-  // `_constrain` rows) from these seed choose rows. The closure pulls in
-  // entangled non-seed chooses; other blocked chooses stay blocked and
-  // re-surface on a subsequent fixpoint round.
+  // Only surface decisions blocked on the current frontier.
   seedChoices: BlockedChoose[],
   // Compiled `#js-def` clauses, for `*c-js` sub-atoms
   // (plans/v2-js-rel-in-constrain.md).
@@ -815,41 +795,38 @@ export function computeComponents(
   const { activeSet, termByTok, boundValues, existSet, actorByTok } = ctx;
   if (activeSet.size === 0) return { kind: "ok", components: [], surfaced: [] };
 
-  const askByTok = gatherAskMoments(store);
+  const decisions = gatherDecisions(store);
   const mentionedTerms = new Map<number, Term>();
-  const allRows = gatherConstrainRows(store, activeSet, boundValues, existSet, askByTok, mentionedTerms);
+  const allRows = gatherConstrainRows(store, activeSet, boundValues, existSet, decisions, mentionedTerms);
 
-  // Placement first: a constraint that is not at its terms' ask moment is a
-  // program error, and reporting it beats the empty fringe it would cause.
+  // Placement errors take precedence over an empty fringe.
   for (const row of allRows) {
-    const err = checkRowPlacement(store, row, askByTok, (tok) => mentionedTerms.get(tok)!);
+    const err = checkRowPlacement(store, row, decisions, (tok) => mentionedTerms.get(tok)!);
     if (err !== null) return { kind: "late-constraint-error", ...err };
   }
 
-  // Seed terms: the unresolved terms asked at the blocked moments. No
-  // closure to other moments — a choice asked later is resolved later
-  // (plans/v2-choice-components-by-moment.md).
+  // Group by resolution, never by the time a constraint was registered.
   const seedMoments = new Set<number>();
-  for (const c of seedChoices) seedMoments.add(tokenOf(store, c.l));
+  for (const c of seedChoices) {
+    for (const term of c.activeTerms) {
+      seedMoments.add(tokenOf(store, decisions.get(tokenOf(store, term))!.moment));
+    }
+  }
   const seedActive = new Set<number>();
   for (const tok of activeSet) {
-    const ask = askByTok.get(tok);
+    const ask = decisions.get(tok)?.moment;
     if (ask !== undefined && seedMoments.has(tokenOf(store, ask))) seedActive.add(tok);
   }
 
-  // A row is ready iff every unresolved term it touches is a seed term asked
-  // at the row's own moment. A row that also touches a term asked elsewhere
-  // (necessarily at a lower moment, by placement) is deferred: it belongs to
-  // its own, later moment, and is evaluated there once the earlier term has a
-  // value.
+  // Defer a row until all its earlier parameters have been resolved.
   const readyRows: ConstrainRow[] = [];
   const deferredTouch = new Set<number>();
   for (const row of allRows) {
     if (row.touched.size === 0) continue;
-    const rowTok = tokenOf(store, row.l);
+    const rowTok = tokenOf(store, row.moment);
     let ready = true;
     for (const tok of row.touched) {
-      const ask = askByTok.get(tok);
+      const ask = decisions.get(tok)?.moment;
       if (!seedActive.has(tok) || ask === undefined || tokenOf(store, ask) !== rowTok) { ready = false; break; }
     }
     if (ready) readyRows.push(row);
@@ -860,7 +837,7 @@ export function computeComponents(
     c.activeTerms.some((a) => seedActive.has(tokenOf(store, a))),
   );
 
-  const components = buildComponents(seedActive, readyRows, askByTok);
+  const components = buildComponents(seedActive, readyRows, decisions);
 
   // Empty-fringe: any component with active members but no rows.
   for (const c of components) {

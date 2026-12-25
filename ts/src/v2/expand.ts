@@ -338,6 +338,7 @@ function collectAtomVarsOrdered(a: RuleAtom, seen: Set<string>, out: string[]): 
     }
   };
   if (a.tag === "Atom") {
+    for (const name of a.choiceNames ?? []) name.terms.forEach(push);
     if (a.subAtoms !== undefined) {
       for (const s of a.subAtoms) for (const t of s.atom.terms) push(t);
     } else {
@@ -429,6 +430,7 @@ function collectProgramSymbols(program: Program): Set<string> {
       }
       if (a.tag === "Equal") { term(a.lhs); exprTerms(a.rhs).forEach(term); continue; }
       if (a.tag !== "Atom") continue;
+      for (const name of a.choiceNames ?? []) name.terms.forEach(term);
       if (a.subAtoms !== undefined) {
         for (const s of a.subAtoms) for (const t of s.atom.terms) term(t);
       } else {
@@ -1075,6 +1077,29 @@ function decomposeBody(
     }
     if (a.tag === "Atom") {
       state.lexPos++;
+      if (a.choiceNames !== undefined) {
+        // Allocate the window once, on the owning _choose. Each public
+        // name is another view of exactly that interval, not a child.
+        if (a.choiceNames.length) {
+          if (termsVars(a.atom.terms).length !== a.atom.terms.length) {
+            throw new Error(`rule '${state.ruleName}': duplicate choice variable`);
+          }
+          ({ XL, XR } = decomposeEmit(a, state, XL, XR));
+          for (const atom of a.choiceNames) {
+            state.lexPos++;
+            const name: AtomRA = { tag: "Atom", marker: "anchor", exact: true, atom, span: a.span };
+            decomposeJsRel(name, state);
+            decomposeAccRead(name, state, XL);
+            decomposeEmit(name, state, XL, XR);
+          }
+        }
+        if (a.subAtoms?.length) {
+          state.lexPos++;
+          decomposeEmit({ tag: "Atom", marker: "constrain", atom: { terms: [] },
+            subAtoms: a.subAtoms, span: a.span }, state, XL, XR);
+        }
+        continue;
+      }
       if (a.exnCheck) {
         const next = decomposeExnCheck(a, state, XL, XR);
         XL = next.XL;
@@ -1313,7 +1338,7 @@ function buildConstrainRowAtom(
   for (const sub of subAtoms) {
     // An acc relation inside `!(...)` is an ordinary `*c-plain` sub-atom
     // (plans/v2-choice-components-by-moment.md step 6): the component is
-    // evaluated at its ask moment `m`, the acc rows at `m` are written when
+    // evaluated at its decision point `m`, the acc rows at `m` are written when
     // `m` settles — before its choices surface — and constraint-query's
     // stored-tuple match admits a point row at `[m, m]`. Only the shape is
     // checked here.
@@ -1398,14 +1423,17 @@ function decomposeEmit(
   // here (and below for the user atom) snapshot the chain *before* this
   // emit contributes its own slots, matching today's assignIds order.
   // We push lVar/rVar onto the chain at the end of this function.
-  // Only the scheduler may publish a resolution, at its ask moment.
+  // Only the scheduler may publish a resolution, at its decision point.
   const head0 = a.atom.terms[0];
   if (head0?.tag === "Symbol" && head0.name === "is" && a.marker !== "ask" && a.marker !== "constrain") {
     throw new Error(`rule '${state.ruleName}': a rule cannot emit 'is'; supply answers separately via choices`);
   }
   let emitL: Term, emitR: Term;
   let caretFresh = false;
-  switch (a.marker) {
+  // Named asks construct time just like ~ or ^, without changing the
+  // payload lowering: the scheduler still owns a single list of slots.
+  const timing = a.choiceNames ? (a.coResolve ? "anchor" : "episode") : a.marker;
+  switch (timing) {
     case "fact": {
       // l = fresh moment, r = top.
       const momL = freshMomTemplate(state, k, "l");
@@ -1435,7 +1463,7 @@ function decomposeEmit(
       // there (plans/v2-caret-fresh-left.md §2). So a `^` reacting to state
       // at XL (acc rows, a choice asked at XL) starts strictly after XL, and
       // the state at a settled moment is final. Even an initial caret
-      // starts after bot. Only compiler-generated exception rows are exact.
+      // starts after bot. Internal aliases and exception rows are exact.
       if (!a.exact) {
         const momL = freshMomTemplate(state, k, "l");
         state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
@@ -1450,12 +1478,9 @@ function decomposeEmit(
     // falls through
     case "ask":
     case "constrain": {
-      // Exact exception rows and the `_choose` / `_constrain` rows of `?` / `!`
+      // Exact aliases, exception rows, legacy asks and constraint registrations
       // (plans/v2-choice-components-by-moment.md): emitted at the running
-      // anchor, no fresh moment, anchor unchanged. A choice is asked at the
-      // moment its rule has reached, and a constraint written next to its
-      // `?` sits at that same moment — which is what locates a choice
-      // component at one (frontier) moment.
+      // anchor, no fresh moment, anchor unchanged.
       // Bind slot vars to current anchor for chain consistency.
       state.out.push({ tag: "Equal", lhs: lVar, rhs: XL, span: a.span });
       state.out.push({ tag: "Equal", lhs: rVar, rhs: XR, span: a.span });
@@ -1511,6 +1536,7 @@ function decomposeEmit(
       const wrapped: Term = { tag: "Atom", atom: userAtom };
       const actorSym: Term = { tag: "Symbol", name: a.actor ?? "you" };
       rowAtom = { terms: [SYM_CHOOSE_ROW, chooseVar, wrapped, actorSym] };
+      if (a.choiceNames) rowAtom.terms.push({ tag: "Symbol", name: "*close" });
     } else {
       rowAtom = userAtom;
     }
@@ -1548,7 +1574,7 @@ function decomposeEmit(
   // which `lessThanTok` special-cases as universally comparable. The
   // atoms were pure no-ops — don't re-add them defensively. The anchor
   // (`^`) case emits no asserts and leaves the anchor untouched.
-  switch (a.marker) {
+  switch (timing) {
     case "episode":
       // `~>p` continues after the episode: `max(XL, r)` is statically `r`
       // (XL < l < r was just asserted), and the right end stays `XR`.

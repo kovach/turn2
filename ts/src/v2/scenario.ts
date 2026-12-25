@@ -59,12 +59,11 @@ export function isScenario(s: Scenario): boolean {
   return s.uses.length > 0 && s.expect.length + s.expectNot.length > 0;
 }
 
-// Capture the pending single-term choice offering `want`, or explain why
+// Capture the pending choice offering `want`, or explain why
 // the requested value isn't available.
 export function choiceInputs(store: Store, components: readonly ComponentOptions[], want: string): ChoiceInput[] | string {
   for (const comp of components) {
-    if (comp.activeTerms.length !== 1) continue;
-    const values = comp.options.find((o) => renderTerm(store, o[0]!) === want);
+    const values = comp.options.find((o) => o.map(t => renderTerm(store, t)).join(",") === want);
     if (values !== undefined) return captureChoices(store, comp.activeTerms, values);
   }
   const offered = components.map((c) => c.options.map((o) => o.map((t) => renderTerm(store, t)).join(",")).join(" | "));

@@ -1,6 +1,6 @@
 // Capture a JSON input list for v2-cli --choices, without modifying the program.
 //   node --import tsx src/replay-choices.ts <program.t> <value>... > choices.json
-// Each value resolves the next single-term component offering it.
+// Each value resolves the next component offering it (comma-separated for a joint row).
 
 import { readFileSync } from "node:fs";
 import { parse } from "./v2/parse.js";

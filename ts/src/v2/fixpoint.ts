@@ -81,7 +81,7 @@ export function runFixpoint(
   for (const name of expanded.accDecls.keys()) store.accRelations.set(name, { readByRules: false });
   // A read inside `!(...)` counts too: those sub-atoms travel as terms
   // nested in the `_constrain` row an `Emit` writes. Such a read also makes
-  // the acc handler demand the relation at every `_constrain` row's moment.
+  // the acc handler demand the relation at every decision point.
   const constrainReads = new Set<string>();
   const markAccReads = (t: Term): void => {
     if (t.tag !== "Atom" && t.tag !== "Id") return;
@@ -278,10 +278,10 @@ export function describeErrorStatus(store: Store, status: FixpointStatus): strin
     const where = status.line === undefined ? "" : ` (line ${status.line})`;
     const term = renderTermShallow(store, status.activeTerm);
     return status.reason === "late"
-      ? `late-constraint-error${where}: this '!' is not at the moment choice ${term} was asked — ` +
-        `a '+', '~', ';' or narrowing match sits between the '?' and the '!'. Move the '!' next to its '?'`
-      : `late-constraint-error${where}: this '!' ties choice ${term} to a choice asked at an unrelated moment; ` +
-        `choices are resolved in temporal order, so there is no order to resolve them in`;
+      ? `late-constraint-error${where}: constraint on ${term} after resolution. ` +
+        `Contribute inside the named choice interval. Point ask? Move the '!' next to its '?'`
+      : `late-constraint-error${where}: constraint on ${term} escapes its interval or joins different deadlines. ` +
+        `Use '^' to share a deadline, or read a sub-choice's answer after it closes`;
   }
   return null;
 }
@@ -369,7 +369,7 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
     }
     const cc = inFrame(cost, "choice components", () => {
       const choices = collectBlockedChooses(store);
-      const seedChoices = choices.filter((c) => round.blocked.has(tokenOf(store, c.l)));
+      const seedChoices = choices.filter((c) => round.blocked.has(tokenOf(store, c.moment)));
       return computeComponents(store, choices, seedChoices, jsRelFuncs);
     });
     if (cc.kind === "late-constraint-error") {

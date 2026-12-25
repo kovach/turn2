@@ -33,7 +33,7 @@
 // Demand (the default under `runFixpoint`, `accMode: "demand"`): a
 // relation's rows are computed only at moments something reads it
 // (`store.accDemand`): an ordinary rule's acc read or a `not` read's
-// `_acc-at r` read (eval.ts `evalMatch`), or a `_constrain` row's moment
+// `_acc-at r` read (eval.ts `evalMatch`), or a decision point
 // for the relations some `!(...)` reads (scanned here). Computing a
 // relation computes the relations its acc rules read too (`accClosure`;
 // whole strata), so a moment's rows for any one relation are complete and
@@ -46,6 +46,7 @@
 // rows). Rows written are progress either way: readers wake through the
 // ordinary semi-naive delta.
 
+import { choiceMoment } from "./types.js";
 import type { Atom, Term } from "./term.js";
 import { hashconsTerm } from "./hashcons.js";
 import type { AccDecl, Program, Rule, RuleAtom } from "./types.js";
@@ -353,8 +354,8 @@ export interface AccHandlerOptions {
   // Relations some `not` reads: computing one also writes its `_acc-at r`
   // point row, which the read waits on (expand.ts decomposeAccRead).
   markers?: ReadonlySet<string>;
-  // Relations some `!(...)` reads: they are demanded at every `_constrain`
-  // row's moment, so the rows exist before its component is enumerated
+  // Relations some `!(...)` reads: they are demanded at every decision
+  // point, so the rows exist before its component is enumerated
   // (constraint-query.ts reads them at the component's moment).
   constrainReads?: ReadonlySet<string>;
 }
@@ -362,7 +363,7 @@ export interface AccHandlerOptions {
 // The moment handler (§5.5). `settle` fixes the snapshot (the watermark)
 // and computes it when wanted; `demanded` / `run` serve demand at
 // already-settled moments. One handler per store (it keeps a cursor into
-// the store's `_constrain` rows).
+// the store's `_choose` rows).
 export function accHandler(
   compiled: CompiledAcc,
   jsFuncs: Map<string, CompiledJs>,
@@ -371,12 +372,12 @@ export function accHandler(
 ): MomentHandler {
   const mode = opts.mode ?? "eager";
   const all = [...compiled.decls.keys()];
-  let constrainSeen = 0;
-  const scanConstrain = (store: Store): void => {
+  let choiceSeen = 0;
+  const scanChoices = (store: Store): void => {
     if (opts.constrainReads === undefined || opts.constrainReads.size === 0) return;
-    const rows = candidatesByHead(store, "_constrain");
-    for (; constrainSeen < rows.length; constrainSeen++) {
-      const tok = tokenOf(store, store.tuples[rows[constrainSeen]!]!.l);
+    const rows = candidatesByHead(store, "_choose");
+    for (; choiceSeen < rows.length; choiceSeen++) {
+      const tok = tokenOf(store, choiceMoment(store.tuples[rows[choiceSeen]!]!));
       for (const rel of opts.constrainReads) demandAcc(store, tok, rel);
     }
   };
@@ -425,7 +426,7 @@ export function accHandler(
       return { progress: compute(store, m, tok), blocked: false };
     },
     demanded(store) {
-      scanConstrain(store);
+      scanChoices(store);
       const out: number[] = [];
       for (const tok of store.accPending) if (store.settled.has(tok)) out.push(tok);
       return out;
@@ -433,7 +434,7 @@ export function accHandler(
     settle(store, m) {
       const tok = tokenOf(store, m);
       store.accWatermark.set(tok, store.tuples.length);
-      scanConstrain(store);
+      scanChoices(store);
       if (mode === "demand" && !store.accPending.has(tok)) return false;
       return compute(store, m, tok);
     },

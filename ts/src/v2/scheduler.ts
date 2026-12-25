@@ -19,7 +19,7 @@ import {
   type Store,
 } from "./store.js";
 import type { Actor, BlockedChoose, ComponentOptions, Rule, RuleAtom } from "./types.js";
-import { isActor } from "./types.js";
+import { choiceMoment, isActor } from "./types.js";
 import type { MomentHandler } from "./moment-walk.js";
 
 
@@ -59,9 +59,10 @@ export function resolvedChoiceTokens(store: Store): Set<number> {
 // Scan store for choose rows whose wrapped atom contains at least one
 // non-Symbol term lacking a matching `is <activeTerm> _` row (or a
 // `_dead-choice` marker).
-export function collectBlockedChooses(store: Store): BlockedChoose[] {
+type PendingChoice = BlockedChoose & { moment: Term };
+export function collectBlockedChooses(store: Store): PendingChoice[] {
   const resolved = resolvedChoiceTokens(store);
-  const out: BlockedChoose[] = [];
+  const out: PendingChoice[] = [];
   for (const idx of candidatesByHead(store, "_choose")) {
     const t = store.tuples[idx]!;
     const chooseId = t.atom.terms[1];
@@ -80,7 +81,7 @@ export function collectBlockedChooses(store: Store): BlockedChoose[] {
     const active: Term[] = [];
     collectActiveTerms(wrappedAtom, store, resolved, active);
     if (active.length > 0) {
-      out.push({ rowIndex: idx, chooseId, wrappedAtom, actor, activeTerms: active, l: t.l, r: t.r });
+      out.push({ rowIndex: idx, chooseId, wrappedAtom, actor, activeTerms: active, moment: choiceMoment(t), l: t.l, r: t.r });
     }
   }
   return out;
@@ -189,15 +190,8 @@ function expandRef(term: Term, store: Store): Term | null {
 
 // ----- Choice inputs: `is` rows anchored at their choice -----
 //
-// A choice's resolution `is T V` lives on `[l, top]`, where `l` is the ask
-// moment — the left end of `T`'s `_choose` row (plans/v2-caret-fresh-left.md
-// §6.3). A rule reading `is T V` therefore narrows to start at or after the
-// ask moment: the asking rule's continuation (`?C, …, is C M`) and any rule
-// that reached `C` after the ask (`cell-choice C, is C V`) overlap and
-// proceed, while a rule anchored on an episode that ended before the ask
-// cannot read the value and place a consequence in the past. (A fresh moment
-// strictly after the ask was tried and rejected: it is incomparable to the
-// ask's other consequences, so `cell-choice C, is C V` could not join.)
+// Answers start at the decision point. Named choices close at their
+// right edge, so use >name to consume the answer outside deliberation.
 export function installIs(store: Store, moment: Term, { activeTerm, value }: RngCommit): void {
   const id: Term = { tag: "Id", atom: { terms: [{ tag: "Symbol", name: "*answer" }, activeTerm] } };
   addTuple(store, { terms: [{ tag: "Symbol", name: "is" }, activeTerm, value, id] }, moment, store.top);
@@ -281,12 +275,12 @@ export function choiceHandler(): MomentHandler {
     name: "choice",
     run(store, m) {
       const mTok = tokenOf(store, m);
-      const blocked = collectBlockedChooses(store).some((c) => tokenOf(store, c.l) === mTok);
+      const blocked = collectBlockedChooses(store).some((c) => tokenOf(store, c.moment) === mTok);
       return { progress: false, blocked };
     },
     demanded(store) {
       const out = new Set<number>();
-      for (const c of collectBlockedChooses(store)) out.add(tokenOf(store, c.l));
+      for (const c of collectBlockedChooses(store)) out.add(tokenOf(store, c.moment));
       return out;
     },
   };

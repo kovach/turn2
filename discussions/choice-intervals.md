@@ -1,6 +1,6 @@
 # Choice intervals: resolve at the right edge
 
-Design sketch for Turn v2, not implemented. The key change is to distinguish the time a question becomes public from the time its answer becomes available. The current scheduler blocks at the former. Instead let the program run inside the question and block at the latter.
+Design sketch for Turn v2. Named intervals are now implemented; see `turn-tutorial.md` and `ts/data/v2/choice-intervals.t`. The key change is to distinguish the time a question becomes public from the time its answer becomes available. The current scheduler blocks at the former. Instead let the program run inside the question and block at the latter.
 
 ## Ocean as the test case
 

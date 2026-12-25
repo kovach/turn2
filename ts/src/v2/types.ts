@@ -104,7 +104,11 @@ export type RuleAtom =
       tag: "Atom";
       marker: Marker;
       atom: Atom;
-      // Set iff `marker === "constrain"`. Length ≥ 1. The `atom` field is
+      // Named decision group: each name includes its handle as the last
+      // argument. [] means constraints only; undefined means a legacy ask.
+      choiceNames?: Atom[];
+      coResolve?: boolean;
+      // Constraints on `constrain` or a named decision group. The `atom` field is
       // unused in that case (kept undefined-shape compatible by the parser
       // for type-shape purposes only).
       subAtoms?: SubConstrain[];
@@ -117,7 +121,7 @@ export type RuleAtom =
       // choice (`?[rng] C` sugar; absent = "you"). See
       // plans/v2-choice-actors.md.
       actor?: Actor;
-      // Compiler-internal (`applyExceptions` only; no surface syntax): an
+      // Compiler-internal (exceptions and names of a shared choice): an
       // `anchor` emit that lands exactly on the running anchor instead of
       // minting a fresh left end (plans/v2-caret-fresh-left.md §5.2).
       exact?: boolean;
@@ -415,8 +419,7 @@ export type FixpointStatus =
   // `deferredOnly`: the term has constrain rows, but each also mentions a
   // choice asked at a later moment (plans/v2-choice-components-by-moment.md).
   | { kind: "empty-fringe-error"; choice: BlockedChoose; activeTerm: Term; deferredOnly?: boolean }
-  // A `_constrain` row that does not sit at the ask moment of the choice
-  // terms it mentions (constraint-query.ts `ConstraintPlacementError`).
+  // A contribution outside its choice window or with incompatible deadlines.
   // `line` is the `!` atom's source line, when known.
   | {
       kind: "late-constraint-error";
@@ -448,10 +451,7 @@ export interface ComponentOptions {
   // actor). The component's controlling actor is the max over this array.
   actors: Actor[];
   options: Term[][];
-  // Choice component moment: the moment the component's terms were asked
-  // at, which is also where its constrain rows sit
-  // (plans/v2-choice-components-by-moment.md). The display uses it to
-  // restrict `icon`/`at` rows.
+  // Resolution point shared by the slots; the display reads state here.
   moment: Term;
 }
 
@@ -465,4 +465,11 @@ export interface BlockedChoose {
   activeTerms: Term[];              // unresolved active *id terms
   l: Term;
   r: Term;
+}
+
+// `_choose id (slots) actor [*close] emitId`. Preserve the old shape for
+// point asks; named groups block and take their snapshot at the right end.
+export function choiceMoment(row: Tuple): Term {
+  const mode = row.atom.terms[4];
+  return mode?.tag === "Symbol" && mode.name === "*close" ? row.r : row.l;
 }

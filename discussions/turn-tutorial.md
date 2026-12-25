@@ -353,6 +353,48 @@ pattern, pass through unchanged.
 
 ## Choices
 
+### Named choice intervals
+
+A named question is an episode. The last argument of each name is a fresh
+choice handle. Other rules can match the episode and contribute constraints
+until it ends. The answer becomes available at its **right** endpoint.
+
+```turn
+journey S, ?(source S A : land A)
+source S A, ?(^destination S B : road A B)
+source S A, ?(~pick-terrain S T : terrain _ T)
+source S A, >pick-terrain S T, is T K, ?(: terrain A K)
+journey S, >source S A, >destination S B, is A X, is B Y
+  +travel S X Y
+```
+
+Here the terrain decision closes first. Its answer narrows the legal
+sources; source and destination are then offered as pairs. Try
+`choice-intervals.t` in the editor. The CLI can replay the same path:
+
+```sh
+node --import tsx src/replay-choices.ts data/v2/choice-intervals.t coast 'bay,hill' > route.json
+npm run v2 -- --choices route.json data/v2/choice-intervals.t
+```
+
+- `?(source S A, destination S B : road A B)` introduces two slots in one
+  interval. Use a standalone `:` before the comma-separated constraints.
+  The group may span lines. `?[rng](...)` asks the scheduler to roll.
+- `?(source S A)` introduces a slot without a local constraint. Another
+  rule must supply one before close. `?(: coastal A)` only contributes.
+- `~` (default) opens a fresh subinterval. `^` opens later but inherits the
+  current window's right edge. The first sigil applies to the whole group.
+  If a match shortened that window, `^` does **not** restore a lost deadline.
+- A contribution must be contained in every still-open named choice it
+  constrains. These choices must close together. A short contribution
+  still counts after it ends: its parameters are bound when registered,
+  but its predicates are evaluated at close, before the answer.
+- The rule continues inside the new interval. Use `>source S A, is A X`
+  in a containing window to read the answer; `source S A, is A X` would
+  require the answer while deliberation was still open.
+
+### Point choices (original syntax)
+
 A choice point suspends evaluation and asks the harness for input:
 
 ```
@@ -388,7 +430,7 @@ move C, is C M, hits M Q, +down Q
   "transition not applicable" case. (An ask with no `!` constraint anywhere
   is still an error.)
 
-**A choice lives at one moment.** `?` and `!` do not move the rule along in
+**A point choice lives at one moment.** `?` and `!` do not move the rule along in
 time (unlike `+` and `~`): a choice is asked at the moment its rule has
 reached, and a `!` must sit at that same moment. So write the `!` next to its
 `?`, before anything that moves the rule on — a `+`, a `~`, a `;`, or a
