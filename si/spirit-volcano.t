@@ -53,8 +53,7 @@ power-range S P O R, reach O T K, le K R / targetable S P T
 -- ---------------------------------------------------------------- Mountain Home
 -- "Your Presence may only be added/moved into Mountains."  (narrows the
 -- base add-presence choice; moves are not modeled beyond add-presence)
-add-presence S, spirit:special S mountain-home, (presence-choice S C)
-  !(land:terrain C mountain)
+choose-presence S C, spirit:special S mountain-home, ?(: land:terrain C mountain)
 
 -- ---------------------------------------------------------------- Collapse
 -- "When your Presence is destroyed, in that land, deal 1 Damage per

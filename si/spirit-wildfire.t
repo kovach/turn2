@@ -36,20 +36,16 @@ check-destroyed X, piece:damage X D, piece:kind X K, kind:health K H, ge D H, ~d
 --  `^phase` starts at its own moment, concurrent with the moves inside the
 --  phase; and anchoring on `turn` would make the blaze concurrent with the
 --  later phases.)
-spirit-phase, (move P L), presence-of S P, spirit:special S blazing-presence, land L
-  >move P L
+spirit-phase, (move P L); presence-of S P, spirit:special S blazing-presence, land L
   ^blaze-trigger S L P
   ~blaze S L
-fast-phase, (move P L), presence-of S P, spirit:special S blazing-presence, land L
-  >move P L
+fast-phase, (move P L); presence-of S P, spirit:special S blazing-presence, land L
   ^blaze-trigger S L P
   ~blaze S L
-invader-phase, (move P L), presence-of S P, spirit:special S blazing-presence, land L
-  >move P L
+invader-phase, (move P L); presence-of S P, spirit:special S blazing-presence, land L
   ^blaze-trigger S L P
   ~blaze S L
-slow-phase, (move P L), presence-of S P, spirit:special S blazing-presence, land L
-  >move P L
+slow-phase, (move P L); presence-of S P, spirit:special S blazing-presence, land L
   ^blaze-trigger S L P
   ~blaze S L
 -- "For each Fire showing on your Presence Tracks, do 1 Damage."
@@ -92,5 +88,5 @@ setup
   +eq-land l3 l3
 scenario, ~>move w1 l3, ~>add-piece l3 beasts, ~>add-piece l3 explorer, ~move w2 supply
 spirit-phase, ^add-presence-target wildfire l3, ~add-presence wildfire
-add-presence S, add-presence-target S T, (presence-choice S C), !(presence-dest S C, eq-land C T)
+choose-presence S C, add-presence-target S T, ?(: presence-dest S C, eq-land C T)
 report, presence-of wildfire P, at P L, ^wildfire-presence P L

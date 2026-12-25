@@ -244,12 +244,12 @@ presence-of S P, at P L / presence-count S L 1
 presence-count S L N, land L, ge N 2 / sacred-site S L
 
 -- Adding Presence: the choice ranges over presence-dest (widened by adding
--- rows), and other rules may narrow it with extra `!` constraints.
+-- rows). Match `choose-presence S L` to narrow it with `?(: ...)`.
 #acc presence-dest : spirit land
 add-presence S, land-for power L / presence-dest S L
 add-presence S
-  ?[rng] L
-  !(presence-dest S L)
+  (?[rng](choose-presence S L : presence-dest S L));
+  -- Growth reactions wait for this placement episode, not just the decision.
   ~presence-choice S L
 -- which Presence is added is also a choice, over presence-source (by
 -- default: the Presence still in the supply, i.e. on the tracks)
@@ -270,7 +270,5 @@ at B L, piece:kind B beasts / beasts-at B L
 #acc push-dest : spirit e land land
 push S B From, adjacent From To, land-for power To / push-dest S B From To
 push S B From
-  ?[rng] To
-  !(push-dest S B From To)
-  ~push-to B To
-push-to B To, is To X, ~move B X
+  (?[rng](push-to S B From To : push-dest S B From To));
+  is To X, ~move B X

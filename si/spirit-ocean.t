@@ -13,7 +13,7 @@ spirit:special S ocean-in-play, add-presence S, ocean O / presence-dest S O
 #acc coastal : land
 adjacent L O, ocean O / coastal L
 ocean O / coastal O
-add-presence S, spirit:special S ocean-in-play, (presence-choice S C), !(coastal C)
+choose-presence S C, spirit:special S ocean-in-play, ?(: coastal C)
 
 -- "treat the Oceans as Coastal Wetlands for Spirit Powers and Blight"
 ocean-in-play O / land-for power O

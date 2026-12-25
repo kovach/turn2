@@ -15,7 +15,7 @@ setup, +inland l2, +inland l3
 -- "Your Presence may only be added/moved to lands that are Inland."
 -- (narrows the base add-presence choice with an extra constraint; "moved"
 -- has no base verb for Presence movement yet, so only "added" is covered)
-add-presence S, spirit:special S home-of-the-islands-heart, (presence-choice S C), !(inland C)
+choose-presence S C, spirit:special S home-of-the-islands-heart, ?(: inland C)
 
 -- ENTHRALL THE FOREIGN EXPLORERS
 -- "For each of your Presence in a land, up to 2 Explorer do not participate

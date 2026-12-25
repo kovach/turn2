@@ -34,8 +34,8 @@ forbidden-ground S L, at D L, piece:kind D dahan, ~push S D L
 
 -- "Dahan Events never move Dahan to your Sacred Site, but Powers can do so."
 -- (narrows the Event's push choice; Powers' pushes are untouched)
-push event D From, piece:kind D dahan, spirit:special K forbidden-ground,
-  (push-to D C), !(not-sacred-site K C)
+push-to event D From C, piece:kind D dahan, spirit:special K forbidden-ground
+  ?(: not-sacred-site K C)
 
 -- scenario: Keeper has 1 Presence in l3 and adds a 2nd there (a Sacred
 -- Site), so l3's Dahan are pushed out. Then a Dahan Event pushes a Dahan
@@ -46,7 +46,7 @@ setup
 scenario, ~>move k1 l3, ~>add-piece l3 dahan, ~move k2 supply
 spirit-phase, add-presence-target keeper l3
 spirit-phase, ^add-presence-target keeper l3, ~add-presence keeper
-add-presence S, add-presence-target S T, (presence-choice S C), !(presence-dest S C, eq-land C T)
+choose-presence S C, add-presence-target S T, ?(: presence-dest S C, eq-land C T)
 setup, +eq-land l3 l3
 fast-phase, at D l2, piece:kind D dahan, ~push event D l2
 report, at D L, piece:kind D dahan, ^dahan-at D L

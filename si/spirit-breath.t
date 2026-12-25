@@ -40,10 +40,8 @@ targeting S P, presence-of S X, at X Src, power:range P R, range-bonus S P Src B
   / power-target S P L
 use-power S P, power:targets P land, ~targeting S P
 targeting S P
-  ?[rng] T
-  !(power-target S P T)
-  ~target-chosen S P T
-target-chosen S P T, is T L, ~targeted S P L
+  (?[rng](choose-target S P T : power-target S P T));
+  is T L, ~targeted S P L
 -- Invaders per land
 #acc land:invader-count : land @sum
 land L / land:invader-count L 0
@@ -125,7 +123,7 @@ setup
   +power dread, +power:speed dread fast, +power:targets dread land, +power:range dread 0
 scenario, ~>move k1 l3, ~>move bod l1, ~add-piece l3 explorer
 -- test-only: narrow the Power's target choice to l3
-targeting S dread, (target-chosen S dread T), !(test-target T)
+choose-target S dread T, ?(: test-target T)
 setup, +test-target l3
 spirit-phase, ~uncover breath empowered-space
 scenario, +played breath dread

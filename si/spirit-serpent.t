@@ -25,7 +25,7 @@ presence-of S P, at P L, land L / on-island S 1
 on-island S N, presence-limit S M, lt N M / under-limit S
 -- narrows the base add-presence choice: with no room, no land qualifies and
 -- the choice resolves to nothing
-add-presence S, spirit:special S deep-slumber, (presence-choice S C), !(presence-dest S C, under-limit S)
+choose-presence S C, spirit:special S deep-slumber, ?(: presence-dest S C, under-limit S)
 
 -- scenario: Serpent has 5 Presence on the island and 1 in its supply.
 -- Growth in the Spirit Phase adds nothing (limit 5); in the Slow Phase it
