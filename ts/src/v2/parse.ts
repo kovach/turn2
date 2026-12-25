@@ -316,7 +316,7 @@ function markerOf(ch: string): Marker {
 export function tokenize(input: string): Token[] | ParseError {
   const lines = lex(input);
   const tokens: Token[] = [];
-  // A `[` still open at the end of a line takes the next lines' tokens.
+  // An open `[` or `?(` takes the next lines' tokens.
   const more = (): Lex[] | ParseError | null => {
     const next = lines.next();
     if (next.done === true) return null;
@@ -338,7 +338,7 @@ export function tokenize(input: string): Token[] | ParseError {
 }
 
 // One line's tokens into structural tokens, appended to `out`. `more`
-// supplies the following lines' tokens while a `[` is open (null: none).
+// supplies the following lines' tokens while `[` or `?(` is open (null: none).
 function scanTokens(toks: Lex[], out: Token[], more: () => Lex[] | ParseError | null): ParseError | null {
   let k = 0;
   let atomStart = true;
@@ -477,8 +477,15 @@ function scanTokens(toks: Lex[], out: Token[], more: () => Lex[] | ParseError | 
     // An atom: tokens through balanced parens, ending at a top-level
     // `, ) . ; { } [ ]` or standalone `/`.
     const start = k;
+    let askOpen = t.text === "?" && isPunct(toks[start + 1], "(") ? start + 1 : -1;
     let depth = 0;
-    while (k < toks.length) {
+    while (k < toks.length || (depth > 0 && askOpen >= 0)) {
+      if (k === toks.length) {
+        const next = more();
+        if (next === null) return { line, message: "unterminated '?('" };
+        if (!Array.isArray(next)) return next;
+        toks.push(...next);
+      }
       const c = toks[k]!;
       // Choice-actor group `?[actor]` (plans/v2-choice-actors.md): a `[`
       // glued to a leading `?` is part of the atom, not a bracket
@@ -492,7 +499,11 @@ function scanTokens(toks: Lex[], out: Token[], more: () => Lex[] | ParseError | 
           return { line: c.line, message: "unterminated '[' after '?' (actor group must close on the same line)" };
         }
         k = close + 1;
+        if (isPunct(toks[k], "(")) askOpen = k;
         continue;
+      }
+      if (depth === 0 && askOpen >= 0 && k > askOpen && isPunct(c, "(")) {
+        return { line: c.line, message: "unexpected '(' after '?(...)'" };
       }
       if (c.kind === "punct") {
         if (depth === 0 && c.text !== "(") break;
@@ -663,7 +674,8 @@ function lastLineOf(tokens: Token[], from: number, to: number): number {
   for (let k = from; k < to; k++) {
     const t = tokens[k]!;
     if (t.tag === "ruleEnd") continue;
-    const end = t.tag === "aggcomp" ? t.endLine : t.tag === "command" ? (t.endLine ?? t.line) : t.line;
+    const end = t.tag === "atom" ? (t.toks.at(-1)?.line ?? t.line)
+      : t.tag === "aggcomp" || t.tag === "command" ? (t.endLine ?? t.line) : t.line;
     if (end > last) last = end;
   }
   return last;
@@ -1172,12 +1184,11 @@ function collectUsedNames(items: BodyItem[], out: Set<string>): void {
     }
     const a = it.atom;
     if (a.tag === "Atom") {
-      if (a.subAtoms !== undefined) {
-        for (const s of a.subAtoms) {
-          for (const t of s.atom.terms) collectVarsInTerm(t, out);
-        }
-      } else {
-        for (const t of a.atom.terms) collectVarsInTerm(t, out);
+      for (const name of a.choiceNames ?? [a.atom]) {
+        for (const t of name.terms) collectVarsInTerm(t, out);
+      }
+      for (const s of a.subAtoms ?? []) {
+        for (const t of s.atom.terms) collectVarsInTerm(t, out);
       }
       if (a.lLit !== undefined) collectVarsInTerm(a.lLit, out);
       if (a.rLit !== undefined) collectVarsInTerm(a.rLit, out);
@@ -1293,6 +1304,9 @@ function desugarBody(
         return { line: it.line, message: "dot must follow an atom" };
       }
       if (frame.anchor !== null) {
+        if (frame.anchor.choiceNames !== undefined) {
+          return { line: it.line, message: "'.' cannot append a variable to '?(...)'" };
+        }
         const lone = loneVariable(frame.anchor);
         if (lone !== null) {
           // `A . p`: drop the placeholder atom and thread `A` itself.
@@ -1317,6 +1331,9 @@ function desugarBody(
         if (ra.tag !== "Atom") {
           const ln = dotFromLocal ? frame.dotLine : ra.span.line;
           return { line: ln, message: "right of '.' must be a plain atom (not '=')" };
+        }
+        if (ra.choiceNames !== undefined) {
+          return { line: ra.span.line, message: "'.' cannot insert a variable into '?(...)'" };
         }
         if (ra.atom.terms.length === 0) {
           const ln = dotFromLocal ? frame.dotLine : ra.span.line;
@@ -1396,8 +1413,8 @@ function saturateArity(body: RuleAtom[]): void {
     }
     if (a.tag !== "Atom") continue; // Equal / Match / Emit / etc. have no head arity
     if (a.subAtoms !== undefined) {
-      // `!(...)` block. The `atom` field is a placeholder alias of the first
-      // sub — skip it.
+      // `!(...)` uses a placeholder atom; `?(...)` has only variables in
+      // `atom` and its names must end in those variables. Pad only the reads.
       for (const s of a.subAtoms) saturateHead(s.atom.terms, false);
       continue;
     }
@@ -1523,6 +1540,9 @@ function parseAtom(toks: Lex[], marker: Marker, line: number, startCol: number, 
     actor = name;
     toks = toks.slice(close + 1);
   }
+  if (marker === "ask" && isPunct(toks[0], "(")) {
+    return parseChoiceGroup(toks, { line, startCol, endCol }, actor);
+  }
   // A trailing `-> term` weight fed the removed `#agg`/`#reactive`.
   if (hasTopArrow(toks)) return { line, message: REMOVED_AGG("'-> weight'") };
   const words = termWords(toks);
@@ -1568,6 +1588,66 @@ function parseAtom(toks: Lex[], marker: Marker, line: number, startCol: number, 
   const out: RuleAtom = { tag: "Atom", marker, atom, span: { line, startCol, endCol } };
   if (actor !== undefined) out.actor = actor;
   if (neg.negated) out.negated = true;
+  return out;
+}
+
+// `?(name ... V, ... : read ..., ...)` is a single ask. Keep each interval
+// name intact, but project only its final variable into the ask tuple.
+function parseChoiceGroup(toks: Lex[], span: Span, actor?: Actor): AtomItem | ParseError {
+  const { line } = span;
+  const last = toks[toks.length - 1]!;
+  if (!isPunct(last, ")")) return { line, message: "expected ')' at the end of '?(...)'" };
+  if (last.line !== line) span.endLine = last.line;
+  const body = toks.slice(1, -1);
+  // `:` is a word, not punctuation: `source:land` and quoted or nested
+  // colons remain ordinary terms. Only a standalone top-level `:` splits.
+  const colon = (t: Lex): boolean => t.kind === "word" && t.text === ":";
+  const sep = findTop(body, colon);
+  const names = sep < 0 ? body : body.slice(0, sep);
+  const terms: Term[] = [];
+  const choiceNames: Atom[] = [];
+  let coResolve = false;
+  const seen = new Set<string>();
+  for (let piece of names.length ? splitTopCommas(names) : []) {
+    const at = piece[0]?.line ?? line;
+    const sigil = piece[0]?.text[0];
+    if (sigil === "^" || sigil === "~") {
+      if (choiceNames.length && coResolve !== (sigil === "^")) {
+        return { line: at, message: "cannot mix '^' and '~' choices in one '?(...)'" };
+      }
+      coResolve = sigil === "^";
+      piece = dropChars(piece, 1);
+    }
+    const name = parseConstrainSubAtom(piece, at, "?(...)");
+    if ("message" in name) return name;
+    if (name.negated || name.atom.terms[0]?.tag !== "Symbol") {
+      return { line: at, message: "a choice name must start with a relation symbol" };
+    }
+    const variable = name.atom.terms[name.atom.terms.length - 1]!;
+    if (variable.tag !== "Variable") {
+      return { line: at, message: "'?' accepts only variables as the last term of each choice name" };
+    }
+    if (seen.has(variable.name)) {
+      return { line: at, message: `duplicate variable '${variable.name}' in '?'` };
+    }
+    seen.add(variable.name);
+    terms.push(variable);
+    choiceNames.push(name.atom);
+  }
+  const out: AtomItem = { tag: "Atom", marker: "ask", atom: { terms }, choiceNames, coResolve, span };
+  if (actor !== undefined) out.actor = actor;
+  if (sep >= 0) {
+    const reads = body.slice(sep + 1);
+    if (findTop(reads, colon) >= 0) return { line, message: "multiple ':' separators in '?(...)'" };
+    out.subAtoms = [];
+    for (const piece of splitTopCommas(reads)) {
+      const sub = parseConstrainSubAtom(piece, piece[0]?.line ?? line, "?(...)");
+      if ("message" in sub) return sub;
+      out.subAtoms.push(sub);
+    }
+  } else if (!choiceNames.length) {
+    return { line, message: "'?(...)' requires at least one choice name or constraint" };
+  }
   return out;
 }
 
@@ -1624,16 +1704,16 @@ function parseConstrainBody(toks: Lex[], line: number, startCol: number, endCol:
 // Parse one sub-atom inside `!(...)` (or the entire body of a
 // single-atom `!`). A plain or `not` atom; no markers, no equality, no
 // nested parens-list.
-function parseConstrainSubAtom(toks: Lex[], line: number): SubConstrain | ParseError {
-  if (toks.length === 0) return { line, message: "empty sub-atom inside '!(...)'" };
+function parseConstrainSubAtom(toks: Lex[], line: number, group = "!(...)"): SubConstrain | ParseError {
+  if (toks.length === 0) return { line, message: `empty sub-atom inside '${group}'` };
   // Reject embedded markers / equalities by checking the first char.
   const first = toks[0]!;
   const m = first.text[0]!;
   if (first.kind === "word" && (isMarkerChar(m) || m === "=")) {
-    return { line, message: "sub-atom inside '!(...)' cannot carry a marker or '='" };
+    return { line, message: `sub-atom inside '${group}' cannot carry a marker or '='` };
   }
   if (isPunct(first, "(")) {
-    return { line, message: "sub-atom inside '!(...)' cannot be a parenthesised block" };
+    return { line, message: `sub-atom inside '${group}' cannot be a parenthesised block` };
   }
   if (hasTopArrow(toks)) return { line, message: REMOVED_AGG("'-> weight'") };
   const words = termWords(toks);

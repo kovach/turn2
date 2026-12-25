@@ -544,4 +544,46 @@ assertAlpha(
   console.log("PASS: semi — errors");
 }
 
+// Named decisions are one ask, even across lines and with multiple reads.
+{
+  const p = ok(`turn S, ?[rng](source S A, -- the first handle
+    destination S B : occupied S A,
+    adjacent A B)
+next`);
+  assert.equal(p.rules.length, 2);
+  assert.equal(p.rules[0]!.span.endLine, 3);
+  const body = p.rules[0]!.body;
+  assert.equal(body.length, 2);
+  const a = body[1]!;
+  assert.ok(a.tag === "Atom" && a.marker === "ask");
+  assert.equal(a.actor, "rng");
+  assert.equal(a.coResolve, false);
+  const A = { tag: "Variable", name: "A" }, B = { tag: "Variable", name: "B" }, S = { tag: "Variable", name: "S" };
+  assert.deepEqual(a.atom.terms, [A, B]);
+  assert.deepEqual(a.choiceNames, [
+    { terms: [{ tag: "Symbol", name: "source" }, S, A] },
+    { terms: [{ tag: "Symbol", name: "destination" }, S, B] },
+  ]);
+  assert.deepEqual(a.subAtoms, [
+    { atom: { terms: [{ tag: "Symbol", name: "occupied" }, S, A] } },
+    { atom: { terms: [{ tag: "Symbol", name: "adjacent" }, A, B] } },
+  ]);
+  const ask = (src: string) => {
+    const item = ok(src).rules[0]!.body[0]!;
+    assert.ok(item.tag === "Atom" && item.marker === "ask");
+    return item;
+  };
+  assert.equal(ask("?(^destination S B, other C, ^third D : adjacent A B)").coResolve, true);
+  assert.equal(ask("?(~terrain S T : terrain T)").coResolve, false);
+  assert.equal(ask('?(source:land (pair : S) ":" A)').subAtoms, undefined);
+  const only = ask("?(: coastal A, not inland A)");
+  assert.deepEqual(only.choiceNames, []);
+  assert.deepEqual(only.atom.terms, []);
+  assert.equal(only.subAtoms?.[1]?.negated, true);
+  assert.equal(ask("?A B").choiceNames, undefined);
+  for (const bad of ["?()", "?(:)", "?(a A :)", "?(a A : b B : c C)", "?(a _)", "?(a A, b A)",
+    "?(a A, ^b B)", "?(^a A, ~b B)", "?(a A : +b A)", "?(a A", "?(a A).b", "b.?(a A)"]) err(bad);
+  console.log("PASS: named decision groups");
+}
+
 console.log("ALL v2 parse tests passed");
