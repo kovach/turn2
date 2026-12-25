@@ -40,17 +40,9 @@
         border: 1px solid var(--line);
         border-radius: 8px;
       }
+      #full { width: auto; padding: 0 10px; font-size: 14px; }
       .icon:hover {
         background: #e3ece4;
-      }
-      .icon svg {
-        stroke: currentColor;
-        stroke-width: 1.7;
-        fill: none;
-        width: 19px;
-        height: 19px;
-        stroke-linejoin: round;
-        stroke-linecap: round;
       }
       main {
         display: grid;
@@ -72,37 +64,6 @@
         max-width: 400px;
         width: 100%;
         justify-self: center;
-      }
-      .art {
-        aspect-ratio: 1.55;
-        overflow: hidden;
-        border-radius: 11px 11px 3px 3px;
-      }
-      .price {
-        position: absolute;
-        left: 24px;
-        top: 24px;
-        width: 61px;
-        height: 61px;
-        border-radius: 50%;
-        background: var(--ink);
-        color: #fffae7;
-        text-align: center;
-        display: grid;
-        place-content: center;
-        line-height: 1;
-        gap: 3px;
-        outline: 1px solid #f2d792;
-        outline-offset: -4px;
-        box-shadow: 0 2px 5px #142e2b33;
-      }
-      .price b {
-        font: normal 28px/0.97 var(--serif);
-      }
-      .price small {
-        font: 9px var(--mono);
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
       }
       .caption {
         padding: 20px 12px 14px;
@@ -146,23 +107,6 @@
         justify-content: center;
         margin-top: 19px;
         flex-wrap: wrap;
-      }
-      .element {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 13px;
-        text-transform: capitalize;
-      }
-      .element svg {
-        width: 24px;
-        height: 24px;
-        stroke: white;
-        fill: none;
-        stroke-width: 1.6;
-        stroke-linejoin: round;
-        stroke-linecap: round;
-        border-radius: 50%;
       }
       .effect {
         font: normal clamp(24px, 2.3vw, 33px) / 1.33 var(--serif);
@@ -278,15 +222,8 @@
         .hint {
           display: none;
         }
-        .element {
-          font-size: 12px;
-        }
         .elements {
           gap: 7px;
-        }
-        .element svg {
-          width: 20px;
-          height: 20px;
         }
       }
       @media (max-width: 720px) {
@@ -302,13 +239,6 @@
         .heading strong {
           padding-left: 10px;
           font-size: 14px;
-        }
-        .brand {
-          font-size: 28px;
-        }
-        .brand::before {
-          width: 24px;
-          height: 26px;
         }
         main {
           grid-template-columns: 100%;
@@ -341,9 +271,6 @@
         }
         .power {
           max-width: 370px;
-        }
-        .art {
-          aspect-ratio: 2.2;
         }
         .caption {
           padding: 12px 6px 6px;
@@ -382,7 +309,7 @@
   <body>
     <header>
       <div class="heading">
-        <a class="brand" href="/">Turn</a><strong>Spirit Island cards</strong>
+        <a class="link" href="/">Turn</a><strong>Spirit Island cards</strong>
       </div>
       <button
         id="full"
@@ -390,19 +317,16 @@
         aria-label="Enter fullscreen"
         title="Fullscreen (F)"
       >
-        <svg viewBox="0 0 24 24">
-          <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
-        </svg>
+        Fullscreen
       </button>
     </header>
     <main>
       <article class="power" aria-live="polite">
-        <div class="art"></div>
-        <div class="price"><b id="cost"></b><small>Energy</small></div>
         <div class="caption">
           <div id="type" class="small"></div>
           <h1></h1>
           <div class="stats">
+            <div><small>Cost</small><span id="cost"></span></div>
             <div><small>Speed</small><span id="speed"></span></div>
             <div><small>Range</small><span id="range"></span></div>
             <div><small>Target</small><span id="target"></span></div>
@@ -435,12 +359,10 @@
       ><span class="hint">Use ← and → to browse cards</span>
       <div class="controls">
         <button class="icon" id="prev" aria-label="Previous card">
-          <svg viewBox="0 0 24 24">
-            <path d="M20 12H4m7-7-7 7 7 7" />
-          </svg></button
+          ←</button
         ><span class="count"></span
         ><button class="icon" id="next" aria-label="Next card">
-          <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
+          →
         </button>
       </div>
     </footer>

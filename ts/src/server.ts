@@ -69,7 +69,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 }
 
 const pages = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/links", "links.html"],
-    ["/cards", "cards.html"], ["/cards.html", "cards.html"], ["/island.js", "island.js"], ["/cards.js", "cards.js"]]);
+    ["/cards", "cards.html"], ["/cards.html", "cards.html"], ["/cards.js", "cards.js"]]);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
