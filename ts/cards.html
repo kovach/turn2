@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Spirit Island cards — Turn</title>
+    <link rel="stylesheet" href="/styles/site.css" />
+    <style>
+      body {
+        max-width: 1340px;
+        margin: auto;
+        padding: 0 clamp(24px, 5vw, 76px);
+        min-height: 100svh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        min-height: 76px;
+      }
+      .heading,
+      .controls,
+      .label,
+      footer,
+      header nav {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .heading strong {
+        font-size: 15px;
+        font-weight: 550;
+        border-left: 1px solid var(--line);
+        padding-left: 18px;
+      }
+      .icon {
+        width: 38px;
+        height: 38px;
+        display: grid;
+        place-content: center;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .icon:hover {
+        background: #e3ece4;
+      }
+      .icon svg {
+        stroke: currentColor;
+        stroke-width: 1.7;
+        fill: none;
+        width: 19px;
+        height: 19px;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(295px, 36%) minmax(0, 1fr);
+        gap: clamp(36px, 6vw, 98px);
+        align-items: center;
+        flex: 1;
+        padding: 38px 0;
+      }
+      .power {
+        border-radius: 19px;
+        background: #fffdf6;
+        border: 1px solid #c0c6b5;
+        padding: 10px;
+        box-shadow:
+          0 14px 34px #142e2b13,
+          0 3px 6px #142e2b0e;
+        position: relative;
+        max-width: 400px;
+        width: 100%;
+        justify-self: center;
+      }
+      .art {
+        aspect-ratio: 1.55;
+        overflow: hidden;
+        border-radius: 11px 11px 3px 3px;
+      }
+      .price {
+        position: absolute;
+        left: 24px;
+        top: 24px;
+        width: 61px;
+        height: 61px;
+        border-radius: 50%;
+        background: var(--ink);
+        color: #fffae7;
+        text-align: center;
+        display: grid;
+        place-content: center;
+        line-height: 1;
+        gap: 3px;
+        outline: 1px solid #f2d792;
+        outline-offset: -4px;
+        box-shadow: 0 2px 5px #142e2b33;
+      }
+      .price b {
+        font: normal 28px/0.97 var(--serif);
+      }
+      .price small {
+        font: 9px var(--mono);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .caption {
+        padding: 20px 12px 14px;
+        text-align: center;
+      }
+      .caption .small {
+        font-size: 11px;
+        color: #6b705c;
+      }
+      h1 {
+        font: normal clamp(29px, 3.1vw, 43px) / 1.15 var(--serif);
+        letter-spacing: -0.045em;
+        margin: 5px 0 18px;
+      }
+      .stats {
+        display: flex;
+        justify-content: space-around;
+        gap: 10px;
+        padding: 15px 0;
+        border-block: 1px solid var(--line);
+        font-size: 14px;
+        font-weight: 520;
+      }
+      .stats small {
+        display: block;
+        font: 11px var(--mono);
+        letter-spacing: 0.07em;
+        color: var(--muted);
+        margin-bottom: 5px;
+        text-transform: uppercase;
+      }
+      .fast {
+        color: #b44224;
+      }
+      .slow {
+        color: #346197;
+      }
+      .elements {
+        display: flex;
+        gap: 16px 10px;
+        justify-content: center;
+        margin-top: 19px;
+        flex-wrap: wrap;
+      }
+      .element {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 13px;
+        text-transform: capitalize;
+      }
+      .element svg {
+        width: 24px;
+        height: 24px;
+        stroke: white;
+        fill: none;
+        stroke-width: 1.6;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        border-radius: 50%;
+      }
+      .effect {
+        font: normal clamp(24px, 2.3vw, 33px) / 1.33 var(--serif);
+        letter-spacing: -0.025em;
+        margin: 9px 0 31px;
+      }
+      .small {
+        color: var(--muted);
+      }
+      .label {
+        justify-content: space-between;
+        margin-bottom: 12px;
+        gap: 8px;
+      }
+      .source {
+        border-radius: 10px;
+        color: #f7f6eb;
+        background: #153934;
+        padding: 22px 20px;
+        font: clamp(14px, 1.17vw, 17px) / 1.72 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        tab-size: 2;
+      }
+      .line {
+        display: grid;
+        grid-template-columns: 4ch auto;
+        gap: 8px;
+      }
+      .num {
+        font-size: 0.85em;
+        color: #9ab8ab;
+        user-select: none;
+        padding-top: 0.15em;
+      }
+      .name {
+        color: #f9c16e;
+      }
+      .variable {
+        color: #9dddd4;
+      }
+      .verb {
+        color: #f6a58c;
+      }
+      .filename {
+        font: 13px var(--mono);
+        color: var(--muted);
+      }
+      .tabs {
+        display: flex;
+        gap: 20px;
+      }
+      .tabs button {
+        padding: 7px 0;
+        border-bottom: 2px solid transparent;
+        font-weight: 600;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .tabs button[aria-pressed="true"] {
+        color: var(--ink);
+        border-color: var(--accent);
+      }
+      .under {
+        margin-top: 18px;
+      }
+      .under .link {
+        color: #23645b;
+      }
+      .under button {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        justify-content: space-between;
+        min-height: 86px;
+        gap: 8px;
+      }
+      .controls {
+        gap: 12px;
+      }
+      select {
+        border: 1px solid var(--line);
+        background: #fffdf6;
+        border-radius: 7px;
+        padding: 9px 12px;
+        max-width: 100%;
+        font-size: 15px;
+      }
+      .count {
+        font: 14px var(--mono);
+        white-space: nowrap;
+      }
+      .hint {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .error {
+        color: var(--accent);
+      }
+      @media (max-width: 900px) {
+        main {
+          gap: 28px;
+        }
+        .caption {
+          padding-inline: 4px;
+        }
+        .source {
+          padding: 14px;
+        }
+        .filename,
+        .hint {
+          display: none;
+        }
+        .element {
+          font-size: 12px;
+        }
+        .elements {
+          gap: 7px;
+        }
+        .element svg {
+          width: 20px;
+          height: 20px;
+        }
+      }
+      @media (max-width: 720px) {
+        body {
+          padding: 0 16px;
+        }
+        header {
+          min-height: 62px;
+        }
+        .heading {
+          gap: 10px;
+        }
+        .heading strong {
+          padding-left: 10px;
+          font-size: 14px;
+        }
+        .brand {
+          font-size: 28px;
+        }
+        .brand::before {
+          width: 24px;
+          height: 26px;
+        }
+        main {
+          grid-template-columns: 100%;
+          padding: 18px 0 30px;
+          gap: 24px;
+        }
+        footer {
+          order: -1;
+          position: sticky;
+          top: 0;
+          background: var(--paper);
+          min-height: 60px;
+          z-index: 2;
+          border-bottom: 1px solid var(--line);
+          border-top: 0;
+        }
+        header {
+          order: -2;
+        }
+        .controls {
+          gap: 7px;
+        }
+        .count {
+          font-size: 12px;
+        }
+        select {
+          width: 55%;
+          font-size: 14px;
+          padding: 8px 5px;
+        }
+        .power {
+          max-width: 370px;
+        }
+        .art {
+          aspect-ratio: 2.2;
+        }
+        .caption {
+          padding: 12px 6px 6px;
+        }
+        .stats {
+          padding: 10px 0;
+        }
+        .elements {
+          margin-top: 12px;
+        }
+        h1 {
+          margin-bottom: 12px;
+        }
+        .effect {
+          font-size: 22px;
+          margin: 6px 0 12px;
+        }
+        .tabs {
+          gap: 14px;
+        }
+        .tabs button {
+          font-size: 13px;
+        }
+        .source {
+          font-size: 13px;
+        }
+        .line {
+          grid-template-columns: 3ch auto;
+        }
+        .label {
+          margin-bottom: 9px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="heading">
+        <a class="brand" href="/">Turn</a><strong>Spirit Island cards</strong>
+      </div>
+      <button
+        id="full"
+        class="icon"
+        aria-label="Enter fullscreen"
+        title="Fullscreen (F)"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <article class="power" aria-live="polite">
+        <div class="art"></div>
+        <div class="price"><b id="cost"></b><small>Energy</small></div>
+        <div class="caption">
+          <div id="type" class="small"></div>
+          <h1></h1>
+          <div class="stats">
+            <div><small>Speed</small><span id="speed"></span></div>
+            <div><small>Range</small><span id="range"></span></div>
+            <div><small>Target</small><span id="target"></span></div>
+          </div>
+          <div class="elements" aria-label="Elements"></div>
+        </div>
+      </article>
+      <section>
+        <h2 class="small">Power effect</h2>
+        <p class="effect"></p>
+        <div class="label">
+          <div class="tabs">
+            <button id="rules" aria-pressed="true">Turn rules</button
+            ><button id="definition" aria-pressed="false">
+              Card definition
+            </button>
+          </div>
+          <span class="filename">si-game.t</span>
+        </div>
+        <div class="source" role="region" aria-label="Turn source"></div>
+        <div class="label under">
+          <a class="link" href="/editor?file=si-game.t"
+            >Open game in editor ↗</a
+          ><button id="copy">Copy code</button>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <select aria-label="Select a power card"></select
+      ><span class="hint">Use ← and → to browse cards</span>
+      <div class="controls">
+        <button class="icon" id="prev" aria-label="Previous card">
+          <svg viewBox="0 0 24 24">
+            <path d="M20 12H4m7-7-7 7 7 7" />
+          </svg></button
+        ><span class="count"></span
+        ><button class="icon" id="next" aria-label="Next card">
+          <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
+        </button>
+      </div>
+    </footer>
+    <script type="module" src="/cards.js"></script>
+  </body>
+</html>

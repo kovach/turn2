@@ -1,28 +1,287 @@
 <!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>turn-lang links</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; }
-  h1 { margin-bottom: 1.5rem; }
-  ul { padding-left: 1.2rem; }
-  li { margin: 0.6rem 0; }
-  a { color: #0366d6; text-decoration: none; word-break: break-all; }
-  a:hover { text-decoration: underline; }
-</style>
-</head>
-<body>
-<h1>turn lang</h1>
-This is the current home of <i>Turn</i>, a language that is (relational, situation-oriented(?), card-based).
-
-It runs in the browser, so you are invited to try out the playground or check out the introductory presentation below (no speaker notes included yet).
-<ul>
-  <li><a href="v2/playground?code=LS0gZGlzcGxheTogdHR0LWRpc3BsYXkuanMKCn4gZ2FtZQogICggfnNldHVwICk7CiAgKCB-dHVybgogICAgXmFjdG9yIG8pCgotLSBTZXR1cCBwbGF5ZXJzIGFuZCBib2FyZAotLSAgIGVhY2ggYCtgIGlzIGEgZmFjdDogb3ZlcmxhcHMgZXZlcnkgbGF0ZXIgZXBpc29kZQpzZXR1cAogICtwbGF5ZXIgeAogICtwbGF5ZXIgbwogICtvdGhlciB4IG8KICArb3RoZXIgbyB4CiAgK24gKHMgKHMgeikpCnNldHVwLCBuIChzIFgpLCArbiBYCgotLSBGb3IgZWFjaCBwYWlyIG9mIG51bWJlcnMsIGNyZWF0ZSBhIGNlbGwKc2V0dXAsIG4gUiwgbiBDCiAgK2NlbGwgUiBDCgotLSBkZXRlcm1pbmUgZmlsbGVkIGNlbGxzCiNhZ2cgZmlsbHMgLT4gYm9vbAoKLS0gQSBjZWxsIGlzIGVsaWdpYmxlIHRvIGJlIGNob3NlbiBpZiBpdCBoYXNuJ3QgYmVlbiBmaWxsZWQgZWFybGllcgpjZWxsIFIgQywgdHVybgogIGZpbGxzIChjZWxsIFIgQykgLT4gMAogIF5lbGlnaWJsZSAoY2VsbCBSIEMpCgotLSA_QzogQyBpcyBhIGNob2ljZSB0byBiZSBtYWRlCi0tIH5jaG9pY2UgQzogb3RoZXIgcnVsZXMgcmVmZXIgdG8gaXQgdGhpcyB3YXkKLS0gIWVsaWdpYmxlIEM6IEMgbXVzdCBiZSAqZWxpZ2libGUqIGF0IHRoZSB0aW1lIGl0IGlzIGNob3Nlbgp0dXJuLCAoYWN0b3IgUCksIGRpZC13aW4gLT4gMAogID9DCiAgfmNob2ljZSBDCiAgIWVsaWdpYmxlIEMKICBpcyBDIENlbGwgLS0gVGhlIGV4dGVybmFsIGhhcm5lc3Mgd3JpdGVzIGBpc2Agcm93cyBmb3IgZWFjaCB1c2VyIGlucHV0CiAgICArZmlsbGVkIENlbGwgUAogICAgfmRpZC1maWxsCgp0dXJuIAogIGZpbGxlZCBDZWxsIFAKICArZmlsbHMgQ2VsbCAtPiAxCgotLSBBIHR1cm4gd2l0aCBhdCBsZWFzdCBvbmUgZmlsbGVkIGlzIGZpbmlzaGVkCnR1cm4sIGRpZC1maWxsLCB-dHVybi1jb21wbGV0ZQoKLS0gQWZ0ZXIgdHVybiBpcyBjb21wbGV0ZSwgdGhlIG90aGVyIHBsYXllcidzIHR1cm4gYmVnaW5zCmdhbWUsIG90aGVyIFAgT3AKICAoIHR1cm4sIChhY3RvciBQKSwgKHR1cm4tY29tcGxldGUpICk7CiAgKCB-dHVybiwgXmFjdG9yIE9wICkKCi0tIERpcmVjdGlvbnMgYW5kIEFkamFjZW5jeQotLSAoZXhjZXNzaXZlbHkgZ2VuZXJhbDsgY291bGQgdXNlIHRvIGltcGxlbWVudCBnby1tb2t1LCBldGMpCiNkZWYgZHggc2V0dXAsIG4gKHMgWCksIG4gWSwgK3ZlY3RvciBYIFkgKHMgWCkgWSBkeAojZGVmIGR5IHNldHVwLCBuIFgsIG4gKHMgWSksICt2ZWN0b3IgWCBZIFggKHMgWSkgZHkKI2RlZiBkeHkgc2V0dXAsIG4gKHMgWCksIG4gKHMgWSksICt2ZWN0b3IgWCBZIChzIFgpIChzIFkpIGR4eQojZGVmIGR4eScgc2V0dXAsIG4gKHMgWCksIG4gKHMgWSksICt2ZWN0b3IgWCAocyBZKSAocyBYKSBZIGR4eScKCnNldHVwCiAgdmVjdG9yIFgxIFkxIFgyIFkyIERpciwKICArYWRqIChjZWxsIFgxIFkxKSAoY2VsbCBYMiBZMikgRGlyCgotLSBXaW4gY29uZGl0aW9uCnR1cm4KICBmaWxsZWQgQSBNCiAgYWRqIEEgQiBECiAgZmlsbGVkIEIgTQogIGFkaiBCIEMgRAogIGZpbGxlZCBDIE0KICB-d29uIE0gRAoKLS0gbmVlZGVkIGZvciBuZWdhdGlvbgojYWdnIGRpZC13aW4gLT4gYm9vbAp0dXJuLCAod29uIF8gXyksICtkaWQtd2luIC0-IDEK">playground &mdash; tic-tac-toe example</a></li>
-  <li><a href="v2/playground?code=I2FnZyBhdCAqIC0-IGxhc3QKCn5zZXR1cDsgfnR1cm4uXjphY3RvciB3b2xmCgpzZXR1cCwgK251bSAocyAocyAocyAocyB6KSkpKQogICtvcCBzaGVlcCB3b2xmLCArb3Agd29sZiBzaGVlcApeaWNvbiBib2FyZApeaWNvbiBub3doZXJlCgpjZWxsIEMgSSBKLCBeaWNvbiBDLCBeaWNvbjpuYW1lIEMgLQpjZWxsIEMgKHMgeikgeiwgc2V0dXAsIH5tYWtlLXBpZWNlIHdvbGYgQwpjZWxsIEMgKHMgKHMgeikpIHosIHNldHVwLCB-bWFrZS1waWVjZSB3b2xmIEMKY2VsbCBDIChzIChzIChzIHopKSkgeiwgc2V0dXAsIH5tYWtlLXBpZWNlIHdvbGYgQwoKY2VsbCBDIFggKHMgKHMgXykpLCBzZXR1cCwgfm1ha2UtcGllY2Ugc2hlZXAgQwoKbWFrZS1waWVjZSBUeSBMCiAgK3BpZWNlIFAsICtwaWVjZTp0eXBlIFAgVHksICthdCBQIC0-IEwKCnBpZWNlIFgsIF5pY29uIFgsIHBpZWNlOnR5cGUgWCBULCBeaWNvbjpuYW1lIFggVAoKcGllY2UgUCwgcGllY2U6dHlwZSBQIHdvbGYsIF53b2xmIFAKcGllY2UgUCwgcGllY2U6dHlwZSBQIHNoZWVwLCBec2hlZXAgUAoKbnVtIChzIE4pLCBebnVtIE4sIF5pbmNyIE4gKHMgTikKCm51bSBJLCBudW0gSiwgXmNlbGwgQyBJIEoKCnNldHVwLCBpbmNyIEEgQiwgY2VsbCBDMSBBIFgsIGNlbGwgQzIgQiBYCiAgK2xlZnQ6cmlnaHQgQzEgQzIKc2V0dXAsIGluY3IgQSBCLCBjZWxsIEMxIFggQSwgY2VsbCBDMiBYIEIKICArYWJvdmU6YmVsb3cgQzIgQzEKCmNlbGwgQyBfIF8sIF5hdCBDIGJvYXJkCgpjZWxsIEMxIFggWSwgY2VsbCBDMiAocyBYKSBZCiAgXmFkaiByIEMxIEMyLCBeYWRqIGwgQzIgQzEKY2VsbCBDMSBYIFksIGNlbGwgQzIgWCAocyBZKQogIF5hZGogdSBDMSBDMiwgXmFkaiBkIEMyIEMxCgphZGogRCBDMSBDLCBhZGogRCBDIEMyLCBed29sZi1tb3ZlIEMxIEMgQzIKYWRqIF8gQzEgQzIsIF5zaGVlcC1tb3ZlIEMxIEMyCgojbWFjcm8gaXQ6YXQgSXQgTCA6PSBbYXQgSXQgTCB8IGxhc3QgTF0KI21hY3JvIGNlbGw6Y291bnQgQyBOIDo9IFtpdDphdCBBIEMgfCBOID0gY291bnQgQV0KI21hY3JvIG5vLXdvbGYgQyA6PSBbaXQ6YXQgSSBDLCB3b2xmIEkgfCB6ID0gY291bnQgSV0KCnR1cm4sIDphY3RvciBfIHdvbGYKICBhdCBQIC0-IEMxLCB3b2xmIFAKICB3b2xmLW1vdmUgQzEgQyBDMgogIGNlbGw6Y291bnQgQyB6LCBuby13b2xmIEMyCiAgXnZhbGlkLW1vdmUgUCBDMgoKdHVybiwgOmFjdG9yIF8gc2hlZXAsCiAgYXQgUCAtPiBDLCBzaGVlcCBQCiAgc2hlZXAtbW92ZSBDIEMnLCAKICBjZWxsOmNvdW50IEMnIHosCiAgXnZhbGlkLW1vdmUgUCBDJwoKZ28sCiAgP1csID9UbywgISh2YWxpZC1tb3ZlIFcgVG8pCiAgaXMgVyBXViwgaXMgVG8gVG9WCiAgfmRvbmUsIH5tb3ZlIFdWIFRvVgoKbW92ZSBJdCBUbywgK2F0IEl0IFRvCm1vdmUgSXQgVG8sIGF0IFggLT4gVG8sIHNoZWVwIFgsIH5tb3ZlIFggbm93aGVyZQoKKG9wIFggWSwgdHVybi46YWN0b3IgWCwgKGRvbmUpKTsgfnR1cm4uXjphY3RvciBZCnR1cm4sIH5nbw">playground &mdash; wolf and sheep example</a></li>
-  <li><a href="v2?file=dungeon.t">dungeoncrawl</a> (<a href="https://www.cs.cmu.edu/~cmartens/ceptre.pdf">ceptre 2015</a>)</li>
-  <li><a href="pres?doc=presentation2.pres#s=0&r=1">presentation</a></li>
-  <li><a href="https://github.com/kovach/turn2/">github</a></li>
-</ul>
-</body>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Turn — A language for game rules</title>
+    <link rel="stylesheet" href="/styles/site.css" />
+    <style>
+      body {
+        max-width: 1120px;
+        padding: 0 44px 44px;
+        margin: auto;
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 55% 45%;
+        align-items: center;
+        min-height: clamp(340px, 48vh, 490px);
+        padding: 36px 0 42px;
+      }
+      .intro {
+        position: relative;
+        z-index: 1;
+      }
+      h1 {
+        font: normal clamp(41px, 5.45vw, 70px) / 0.99 var(--serif);
+        letter-spacing: -0.052em;
+      }
+      h1 em {
+        color: var(--accent);
+      }
+      .intro p {
+        margin: 22px 0 0;
+        max-width: 440px;
+        font-size: 18px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      .fan {
+        width: 100%;
+        height: 100%;
+        position: relative;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(#b3c0b4 1px, transparent 1.2px) center/17px
+          17px;
+        mask-image: linear-gradient(
+          to right,
+          transparent,
+          #000 16%,
+          #000 90%,
+          transparent
+        );
+      }
+      .print {
+        position: absolute;
+        width: 42%;
+        aspect-ratio: 0.73;
+        background: #fffdf4;
+        border: 1px solid #9a9f8e;
+        border-radius: 12px;
+        box-shadow: 0 10px 15px #19393222;
+        padding: 7px;
+        transform: translate(-45%, 1%) rotate(-17deg);
+      }
+      .print:nth-child(2) {
+        transform: translate(46%, 1%) rotate(17deg);
+      }
+      .print:last-child {
+        transform: translateY(-4%) rotate(-4deg);
+      }
+      .print .art {
+        height: 100%;
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      .print::after {
+        content: "✦";
+        position: absolute;
+        top: 12px;
+        left: 15px;
+        color: var(--ink);
+        font-size: 24px;
+      }
+      .print:last-child::after {
+        content: "~";
+        font: bold 34px Georgia;
+      }
+      .grid {
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .entry {
+        display: grid;
+        grid-template-columns: 50px 1fr 24px;
+        gap: 20px;
+        align-items: center;
+        padding: 29px 28px 29px 0;
+        border-bottom: 1px solid var(--line);
+        transition: background 0.18s;
+      }
+      .entry:nth-child(even) {
+        border-left: 1px solid var(--line);
+        padding-left: 32px;
+        padding-right: 4px;
+      }
+      .entry:hover h2,
+      .entry:hover .arrow {
+        color: var(--accent);
+      }
+      .entry:hover .arrow {
+        transform: translate(3px, -3px);
+      }
+      .entry h2 {
+        font: normal 29px/1.2 var(--serif);
+        letter-spacing: -0.035em;
+      }
+      .entry p {
+        margin-top: 5px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .entry svg {
+        width: 48px;
+        height: 48px;
+        padding: 10px;
+        background: #e3ebe0;
+        border-radius: 50%;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.55;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .entry:nth-child(2) svg {
+        background: #f7e7c7;
+        color: #915920;
+      }
+      .entry:nth-child(3) svg {
+        background: #dceaea;
+        color: #24616c;
+      }
+      .entry:nth-child(4) svg {
+        background: #f4ded3;
+        color: #a7432d;
+      }
+      .arrow {
+        font: 25px/1 system-ui;
+        transition: transform 0.18s;
+      }
+      @media (max-width: 850px) {
+        .hero {
+          min-height: 320px;
+        }
+        .entry {
+          grid-template-columns: 40px 1fr 18px;
+          gap: 14px;
+        }
+        .entry svg {
+          width: 40px;
+          height: 40px;
+          padding: 8px;
+        }
+        .entry h2 {
+          font-size: 24px;
+        }
+        .entry p {
+          font-size: 13px;
+        }
+        .intro p {
+          font-size: 16px;
+        }
+        .print {
+          width: 46%;
+        }
+      }
+      @media (max-width: 680px) {
+        body {
+          padding: 0 21px 26px;
+        }
+        header {
+          min-height: 66px;
+        }
+        .hero {
+          grid-template-columns: 1fr;
+          padding: 33px 0 18px;
+          gap: 20px;
+        }
+        .intro p {
+          margin-top: 14px;
+        }
+        .fan {
+          height: 192px;
+        }
+        .print {
+          width: 122px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .entry,
+        .entry:nth-child(even) {
+          padding: 19px 0;
+          border-left: 0;
+        }
+        h1 {
+          font-size: clamp(34px, 10.4vw, 63px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">Turn</a
+      ><a class="link" href="https://github.com/kovach/turn2/">GitHub ↗</a>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="intro">
+          <h1>A language for<br /><em>game rules.</em></h1>
+          <p>
+            Turn is an experimental programming language for describing how
+            games unfold, one situation at a time.
+          </p>
+        </div>
+        <div class="fan" aria-hidden="true"></div>
+      </section>
+      <nav class="grid" aria-label="Explore Turn">
+        <a class="entry" href="/editor"
+          ><svg viewBox="0 0 24 24">
+            <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" />
+          </svg>
+          <div>
+            <h2>Open the editor</h2>
+            <p>Write, run and inspect Turn programs.</p>
+          </div>
+          <span class="arrow">↗</span></a
+        >
+        <a class="entry" href="/pres?doc=presentation2.pres#s=0&amp;r=1"
+          ><svg viewBox="0 0 24 24">
+            <path
+              d="M2 4h20M4 4v13h16V4M12 17v4M8 22l4-3 4 3M8 13l3-4 3 2 2-3"
+            />
+          </svg>
+          <div>
+            <h2>Introductory slides</h2>
+            <p>Walk through the original presentation.</p>
+          </div>
+          <span class="arrow">↗</span></a
+        >
+        <a class="entry" href="/cards"
+          ><svg viewBox="0 0 24 24">
+            <rect x="8" y="3" width="13" height="18" rx="2" />
+            <path d="M5 6l-2 1q-2 0-1 3l3 11m9.5-13 3 4-3 4-3-4z" />
+          </svg>
+          <div>
+            <h2>Spirit Island cards</h2>
+            <p>Browse powers alongside their Turn rules.</p>
+          </div>
+          <span class="arrow">↗</span></a
+        >
+        <a class="entry" href="/programming-situations.html#related-work"
+          ><svg viewBox="0 0 24 24">
+            <path
+              d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M5 9h4m-4 4h4m6-4h4m-4 4h4"
+            />
+          </svg>
+          <div>
+            <h2>Related work</h2>
+            <p>Explore connections to other work.</p>
+          </div>
+          <span class="arrow">↗</span></a
+        >
+      </nav>
+    </main>
+    <script type="module">
+      import { landscape } from "/island.js";
+      document.querySelector(".fan").innerHTML = [1, 2, 0]
+        .map(
+          (i) =>
+            `<div class="print"><div class="art">${landscape(i)}</div></div>`,
+        )
+        .join("");
+    </script>
+  </body>
 </html>

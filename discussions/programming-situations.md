@@ -1,3 +1,5 @@
+December 24, 2026 · Turn revision `37cf607`
+
 > **Prompt**
 >
 > how can you explain/justify the semantic features? what do you think are the core goals of this language’s designer, if you consider it as a work in progress?

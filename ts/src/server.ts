@@ -1,3 +1,4 @@
+import { powerCards } from "./si-cards.js";
 import * as http from "http";
 import * as fs from "fs";
 import * as path from "path";
@@ -67,6 +68,9 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
+const pages = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/links", "links.html"],
+    ["/cards", "cards.html"], ["/cards.html", "cards.html"], ["/island.js", "island.js"], ["/cards.js", "cards.js"]]);
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   const { pathname } = url;
@@ -77,18 +81,25 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // The editor is the root page; `/v2...` are the old addresses of it.
-  if (pathname === "/" || pathname === "/playground" || pathname === "/index-v2.html"
-      || pathname === "/v2" || pathname === "/v2/playground") {
+  if (pathname === "/api/si-cards") {
+    try {
+      const game = path.join(ROOT, "..", "si", "game", "si-game.t");
+      sendJson(res, 200, powerCards(fs.readFileSync(game, "utf8")));
+    } catch { sendJson(res, 500, { error: "Could not read the Spirit Island powers" }); }
+    return;
+  }
+
+  // Keep existing root editor links (including ?file= and ?code=) live.
+  if ((pathname === "/" && url.search) || pathname === "/editor" || pathname === "/playground"
+      || pathname === "/index-v2.html" || pathname === "/v2" || pathname === "/v2/playground") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(fs.readFileSync(path.join(ROOT, "index-v2.html")));
     return;
   }
-
-  // the links page that used to be the root
-  if (pathname === "/links" || pathname === "/index.html") {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(fs.readFileSync(path.join(ROOT, "index.html")));
+  const page = pages.get(pathname);
+  if (page) {
+    res.writeHead(200, { "Content-Type": mime(path.extname(page)) });
+    res.end(fs.readFileSync(path.join(ROOT, page)));
     return;
   }
 
