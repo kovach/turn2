@@ -43,17 +43,22 @@ turn, >slow-phase, ~time-passes
 
 -- Range and targeting
 #acc reach : land land num
-land L / reach L L 0
-reach A M K, adjacent M B, land B, plus K 1 K1, le K1 3 / reach A B K1
-#acc base-in-range : spirit power land
-played S P, power:range P R, has-presence S O, reach O T K, le K R / base-in-range S P T
+land-for power L / reach L L 0
+reach A M K, adjacent M B, land-for power B, plus K 1 K1, le K1 3 / reach A B K1
+-- A targeting plan describes the board on which range is checked. The
+-- ordinary plan leaves Presence alone. Extensions can add other plans.
+#acc origin-count : spirit e land @sum
+presence-of S X, at X L, land-for power L / origin-count S decline L 1
+#acc needs-site : power
+power:origin P sacred / needs-site P
+#acc legal-origin : spirit power e land
+played S P, origin-count S Plan L N, gt N 0, not needs-site P / legal-origin S P Plan L
+played S P, origin-count S Plan L N, ge N 2, needs-site P / legal-origin S P Plan L
+#acc in-range : spirit power land e
+legal-origin S P Plan L, power:range P R, reach L T K, le K R / in-range S P T Plan
 #acc targetable : spirit power land
-base-in-range S P T / targetable S P T
--- targeting: choose a land, then resolve whatever the target needs
-target-power S P
-  ?[rng] T
-  !(targetable S P T)
-  ~targets S P T
+in-range S P T decline / targetable S P T
+target-power S P, ?[rng](targets S P T : targetable S P T)
 
 -- ---------------------------------------------------------------- Cool and Dark
 -- "Once a turn, when you Gain a Power Card without Fire, gain 1 Energy."
@@ -67,28 +72,29 @@ gain-power-card S P, spirit:special S cool-dark, power-fire P 0, not cool-dark-u
 -- ---------------------------------------------------------------- Mists Shift and Flow
 -- "you may Gather 1 of your Presence into the target or an adjacent land.
 --  This can enable you to meet Range and targeting requirements."
--- widen: T is targetable if some Presence can be gathered (from an adjacent
--- land) into a land Into, within 1 of T, from which T is in range
-#acc mists-gather : spirit power land land land
-played S P, spirit:special S mists, power:range P R, presence-of S X, at X From
-  adjacent From Into, land Into, reach Into T J, le J 1, reach Into T K, le K R
-  / mists-gather S P T From Into
-mists-gather S P T From Into / targetable S P T
--- once targeted: gather (if that is what made it legal) or decline
+-- Identify the piece, not just its source land. Each candidate is one
+-- adjacent step. Count that piece at Into and all others where they are.
+#js-def different +A +B { if (JSON.stringify(A) !== JSON.stringify(B)) yield [] }
+#acc gather-step : spirit e land
+spirit:special S mists, presence-of S X, at X From, land-for power From
+  adjacent From Into, land-for power Into / gather-step S X Into
+gather-step S X Into / origin-count S (gather X Into) Into 1
+gather-step S X Into, presence-of S Y, different X Y, at Y L, land-for power L
+  / origin-count S (gather X Into) L 1
+
+-- The destination must be at or next to T. Range may be supplied by a
+-- different Presence, but never by the piece at the location it vacated.
 #acc mists-option : spirit power land e
-mists-gather S P T From Into / mists-option S P T (gather From Into)
-base-in-range S P T / mists-option S P T decline
+in-range S P T decline / mists-option S P T decline
+in-range S P T (gather X Into), reach Into T J, le J 1
+  / mists-option S P T (gather X Into)
+mists-option S P T (gather X Into) / targetable S P T
+
+-- Extend the target decision, not its aftermath. Only a selected plan
+-- actually changes the board, inside the original targeting episode.
 targets S P T, spirit:special S mists
-  ?[rng] O
-  !(mists-option S P T O)
-  ~mists-choice S O
-mists-choice S O, is O (gather From Into), ~mist-gather S From Into
--- Gather exactly one of your Presence from From
-mist-gather S From Into
-  ?[rng] X
-  !(presence-of S X, at X From)
-  ~mist-move X Into
-mist-move X Into, is X P, ~move P Into
+  ?[rng](^mists-choice S P T O : mists-option S P T O)
+target-power S P, >mists-choice S P T O, is O (gather X Into), ~move X Into
 
 -- ---------------------------------------------------------------- Slow and Silent Death
 -- "Invaders and Dahan in your lands don't heal Damage."
@@ -110,18 +116,20 @@ setup
   +spirit:special shroud cool-dark, +spirit:special shroud mists, +spirit:special shroud slow-death
   +presence-of shroud h1, +presence-of shroud h2, +presence-of shroud h3
   +power mist-a, +power mist-b, +power ember, +power:element ember fire
-  +power creeping-mist, +power:speed creeping-mist fast, +power:range creeping-mist 1
-scenario, ~>move h1 l1, ~>move h2 l2, ~move h3 l2
+  +power creeping-mist, +power:speed creeping-mist fast, +power:range creeping-mist 1, +power:origin creeping-mist sacred
+scenario, ~>move h1 l1, ~>move h2 l2, ~move h3 supply
 -- the card played this turn: a turn-scoped acc view (holds at every moment
 -- of the turn, so the phases' reads see it)
 #acc played : spirit power
 turn / played shroud creeping-mist
 -- Cool and Dark: three gains this turn, two of them without Fire -> 1 Energy
 spirit-phase, ~>gain-power-card shroud ember, ~>gain-power-card shroud mist-a, ~gain-power-card shroud mist-b
--- Mists: creeping-mist (range 1 from l1) targets the mountain l3, which is
--- only reachable by gathering h1 into l2
+-- Mists: creeping-mist (range 1 from a Sacred Site) targets the mountain l3, which is
+-- only reachable by gathering h1 into l2 to form a Sacred Site with h2
 fast-phase, ~target-power shroud creeping-mist
-target-power S P, (targets S P T), !(land:terrain T mountain)
+targets S P T, ?(: land:terrain T mountain)
+-- Reinforce l2 AFTER targeting so the healing demo survives both Blight losses.
+fast-phase, >target-power shroud creeping-mist, ~move h3 l2
 -- Slow and Silent Death: a Power damages a piece in Shroud's land and one
 -- elsewhere; only the first keeps its Damage after Time Passes
 slow-phase, at P l2, piece:kind P city, ~deal-damage-to P 1

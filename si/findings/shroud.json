@@ -19,10 +19,10 @@
    "name": "MISTS SHIFT AND FLOW",
    "text": "When targeting a land with a Power, you may Gather 1 of your [Presence] into the target or an adjacent land. This can enable you to meet Range and targeting requirements.",
    "status": "works",
-   "mechanism": "add-rows (widen)",
-   "turn": "#acc mists-gather : spirit power land land land\nplayed S P, spirit:special S mists, power:range P R, presence-of S X, at X From\n  adjacent From Into, land Into, reach Into T J, le J 1, reach Into T K, le K R\n  / mists-gather S P T From Into\nmists-gather S P T From Into / targetable S P T\n#acc mists-option : spirit power land e\nmists-gather S P T From Into / mists-option S P T (gather From Into)\nbase-in-range S P T / mists-option S P T decline\ntargets S P T, spirit:special S mists\n  ?[rng] O\n  !(mists-option S P T O)\n  ~mists-choice S O\nmists-choice S O, is O (gather From Into), ~mist-gather S From Into\nmist-gather S From Into\n  ?[rng] X\n  !(presence-of S X, at X From)\n  ~mist-move X Into\nmist-move X Into, is X P, ~move P Into",
-   "evidence": "range-1 card from l1, forced to target the mountain l3: mist-move gathers h1 from l1 into l2 (seeds 7/1/2).",
-   "notes": "Targeting domain widened by rows; after the target is chosen a second choice picks the gather (or decline, only offered when the target was already in range). Encoding 'decline only if already legal' needed a separate base-in-range relation, i.e. the base must keep 'legal without help' distinguishable from 'targetable'."
+   "mechanism": "co-resolving named choice + projected Presence counts",
+   "turn": "#js-def different +A +B { if (JSON.stringify(A) !== JSON.stringify(B)) yield [] }\n#acc gather-step : spirit e land\nspirit:special S mists, presence-of S X, at X From, land-for power From\n  adjacent From Into, land-for power Into / gather-step S X Into\ngather-step S X Into / origin-count S (gather X Into) Into 1\ngather-step S X Into, presence-of S Y, different X Y, at Y L, land-for power L\n  / origin-count S (gather X Into) L 1\n\n-- The destination must be at or next to T. Range may be supplied by a\n-- different Presence, but never by the piece at the location it vacated.\n#acc mists-option : spirit power land e\nin-range S P T decline / mists-option S P T decline\nin-range S P T (gather X Into), reach Into T J, le J 1\n  / mists-option S P T (gather X Into)\nmists-option S P T (gather X Into) / targetable S P T\n\n-- Extend the target decision, not its aftermath. Only a selected plan\n-- actually changes the board, inside the original targeting episode.\ntargets S P T, spirit:special S mists\n  ?[rng](^mists-choice S P T O : mists-option S P T O)\ntarget-power S P, >mists-choice S P T O, is O (gather X Into), ~move X Into",
+   "evidence": "A range-1 Sacred Site power must target mountain l3. Gathering h1 from l1 into l2 with h2 is the only valid plan. v2_shroud.test.ts also checks Range 0, decline, and moving one of two pieces from the same land.",
+   "notes": "The extension adds a slot to the target decision with ^. The base checks range and Sacred Site requirements on each projected board. Only the selected plan changes the board. This example handles a single land target, not powers with multiple targets."
   },
   {
    "name": "SLOW AND SILENT DEATH",
@@ -34,11 +34,10 @@
    "notes": "No core change, but a hook in BASE-EXT was essential: healing must be an explicit event (persistent +dmg, Time Passes emits heal P) so it can be intercepted; with Volcano-style turn-scoped damage the 'heal' is implicit in the interval and nothing can intercept it. Time Passes itself was added purely additively: `turn, >slow-phase, ~time-passes`."
   }
  ],
- "base_ext": "Energy @sum; gain-power-card; power-fire @sum default; persistent damage + explicit Time Passes heal; Time Passes phase appended after slow-phase; Range/targeting with base-in-range vs targetable. The played card is a turn-scoped acc view (`#acc played`, `turn / played shroud creeping-mist`): a `turn, ^played \u2026` view now starts concurrently with the phases, so the targeting choice saw no `played` and died.",
+ "base_ext": "Energy @sum; gain-power-card; power-fire @sum default; persistent damage + explicit Time Passes heal; Time Passes phase appended after slow-phase; Range/targeting with a plan-indexed origin-count relation and optional Sacred Site requirement. The played card is a turn-scoped acc view (`#acc played`, `turn / played shroud creeping-mist`): a `turn, ^played …` view now starts concurrently with the phases, so the targeting choice saw no `played` and died.",
  "core_diff": "",
  "language_issues": [
   "Two encodings of 'damage lasts this turn' are incompatible: turn-scoped tuples (easy) cannot be extended past the turn, explicit heal events (interceptable) need every damage to persist; a base has to pick the interceptable one up front.",
-  "No negation: 'without Fire', 'decline only if already legal' each need a positive or 0-default helper relation.",
-  "Gathering 'one of your Presence' must be its own choice; matching `presence-of S X, at X From` moves all of them (core's presence-choice has this bug: it moves every Presence in the supply)."
+  "The decision can be extended without peek, but the base targeting predicates must support a projected board. The movement option identifies a single piece, not just its source land."
  ]
 }
