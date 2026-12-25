@@ -39,8 +39,7 @@ build-step, spirit:special S plague, has-any-presence S, has-disease L
   invader-card:build C, card:terrain C T, land:terrain L T, has-invaders L
   ?[rng] Y
   !(yes-no Y)
-  ~plague-decides L Y
-build-step, (plague-decides L Y), is Y yes, { remove-one L disease => ~plague-build L }
+  is Y yes, { remove-one L disease => ~plague-build L }
 plague-build L, +fear-from (plague L) 1
 -- "let the Build happen": Disease already consumed the base `build L`
 -- tuple, so the Build's two base rules are restated for plague-build

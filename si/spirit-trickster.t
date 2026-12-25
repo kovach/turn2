@@ -31,19 +31,18 @@ setup, +same l1 l1, +same l2 l2, +same l3 l3
 #acc within-1 : land land
 same L L2 / within-1 L L2
 adjacent L L2, land L2 / within-1 L L2
--- Powers resolve in the Fast and Slow phases; an "after the Power" trigger
--- runs in the same phase, after the Power's `use-power` episode. (A generic
--- `^phase` window no longer works: each `^phase` starts at its own moment,
--- concurrent with the phase's `use-power` episodes.)
+-- After the inner action, record its effect until this use-power ends.
+-- Sequencing that record inside its phase resumes at the power's end,
+-- without matching a different use of the same power or a prior phase.
 -- ---------------------------------------------------------------------
 
 -- A REAL FLAIR FOR DISCORD
 -- "After one of your Powers adds Strife in a land, ..."
-use-power S Pw, spirit:special S flair-for-discord, (add-strife V), at V L
+use-power S Pw, spirit:special S flair-for-discord, (add-strife V, at V L);
   ^strife-added-by S Pw L
-fast-phase, (strife-added-by S Pw L), >use-power S Pw
+fast-phase, (strife-added-by S Pw L);
   ~flair S L
-slow-phase, (strife-added-by S Pw L), >use-power S Pw
+slow-phase, (strife-added-by S Pw L);
   ~flair S L
 -- "... you may pay 1 Energy to add 1 Strife within 1 Range of that land."
 #acc flair-option : e
@@ -63,13 +62,13 @@ flair-choice S C, is C V, piece:kind V K, invader K
 -- "After one of your Powers Removes Blight, Destroy 1 of your Presence.
 --  Ignore this rule for Let's See What Happens."
 use-power S Pw, spirit:special S cleaning-up-messes, neq Pw lets-see-what-happens,
-  (remove-blight L)
+  (remove-blight L);
   ^blight-removed-by S Pw
-fast-phase, (blight-removed-by S Pw), >use-power S Pw
+fast-phase, (blight-removed-by S Pw);
   ?[rng] P
   !(presence-of S P, at P L, land L)
   ~cleanup-destroy S P
-slow-phase, (blight-removed-by S Pw), >use-power S Pw
+slow-phase, (blight-removed-by S Pw);
   ?[rng] P
   !(presence-of S P, at P L, land L)
   ~cleanup-destroy S P

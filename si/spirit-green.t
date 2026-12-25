@@ -21,22 +21,19 @@ setup, +island-state healthy
 setup, +yes-no yes, +yes-no no
 -- "Whenever Invaders would Ravage ... in a land with your Sacred Site, you
 --  may prevent it": the question is asked when the land is chosen to Ravage
---  (base: ravage-chosen), before the Ravage is emitted ...
+--  (base: ravage-chosen). Read the answer at the choice point itself so
+--  the exception covers the proposed Ravage, not a separate ask episode.
 ravage-chosen C, is C L, spirit:special S choke-the-land, sacred-site S L
   ?[rng] Y
   !(yes-no Y)
-  ~choke-ask S L ravage Y
--- ... and only a "yes" installs the exception. "by destroying one of your
--- Presence in that land" is its replacement.
-ravage-chosen C, is C L, (choke-ask S L ravage Y), is Y yes, { ravage L => ~choke L }
+  is Y yes, { ravage L => ~choke L }
 -- "... or Build": same, asked at the start of the Build step
 -- (the base has no build-target view, so its condition is restated here)
 build-step, spirit:special S choke-the-land, sacred-site S L, has-invaders L,
   invader-card:build C, card:terrain C T, land:terrain L T
   ?[rng] Y
   !(yes-no Y)
-  ~choke-ask S L build Y
-build-step, (choke-ask S L build Y), is Y yes, { build L => ~choke L }
+  is Y yes, { build L => ~choke L }
 -- (the RHS may only use the intercepted tuple's variables, so the Spirit is
 --  looked up again)
 choke L, spirit:special S choke-the-land
