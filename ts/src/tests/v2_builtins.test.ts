@@ -69,13 +69,10 @@ function tuplesOf(store: Store, head: string): string[] {
   console.log("PASS: builtins seeded");
 }
 
-// 2) Truth table over the pairs of {3, 4, 5} (parenthesized matches: the
-//    facts come from sibling rules, so a plain join would only self-pair).
+// 2) Truth table over the pairs of {3, 4, 5} (one chain so starts are comparable).
 {
   const { store } = runFixpoint(ok(`
-+ a 3
-+ a 4
-+ a 5
++ a 3, + a 4, + a 5
 
 (a X), (a Y), lt X Y, ^lt-out X Y
 (a X), (a Y), gt X Y, ^gt-out X Y

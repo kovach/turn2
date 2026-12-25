@@ -30,6 +30,11 @@ point. So a reaction always comes after what it reacted to: whatever an
 aggregate or a choice observed at a moment is final, and nothing a rule does
 in response can change it retroactively.
 
+**Parentheses group; they do not reset time.** `a, (b, c), d` runs `d`
+inside the same intersection as `a, b, c, d`. This also applies to dot
+notation: `a.(b).(c)` shares a subject, not a saved time window. Term
+parentheses like `(cell R C)` are unrelated.
+
 ### Continuing after something: `;`, `>p`, `~>p`
 
 By default the rest of a rule body runs *inside* what it matched. Three forms
@@ -179,15 +184,15 @@ setup, pin A, pin B, +pair A B    -- only pair X X, never pair X Y!
 The self-pairs fire (a tuple overlaps itself); the cross pairs silently
 don't. Three ways out:
 
-1. **Parenthesized matches.** `(atom)` matches without tightening the anchor
-   interval, so no overlap between the siblings is needed:
+1. **Join after setup.** Put a later episode on the same sequence:
 
    ```
-   setup, (pin A), (pin B), +pair A B    -- full cross product
+   ~game, ~>setup, ~play
+   play, pin A, pin B, +pair A B
    ```
 
-   This is why ttt writes `turn, (actor P), (turn-complete)` — it reads
-   properties of the turn without anchoring inside their spans.
+   Every persistent pin from setup now starts before play. Parentheses
+   alone cannot do this: `(pin A), (pin B)` narrows exactly like `pin A, pin B`.
 
 2. **Derive along a chain.** A recursive derivation from one base fact keeps
    every emission on a single chain, so all starts are comparable:
@@ -436,12 +441,13 @@ reached, and a `!` must sit at that same moment. So write the `!` next to its
 `?`, before anything that moves the rule on — a `+`, a `~`, a `;`, or a
 match that narrows the anchor. `?C, ~choice C, !eligible C` is reported as a
 `late-constraint-error` naming the line; `?C, !eligible C, ~choice C` is the
-fix. Another rule may add a constraint to the same choice, as long as it
-reaches the same moment — read the choice with a parenthesized match, which
-does not narrow the anchor:
+fix. If another rule needs to observe the question and add restrictions,
+use a named choice instead:
 
 ```
-turn, (choice C), !sturdy C
+turn, ?(choice C : eligible C)
+choice C, ?(: sturdy C)
+turn, >choice C, is C V, ~play V
 ```
 
 Choices are resolved in the order of their moments. Several `?`s at one

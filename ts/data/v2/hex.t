@@ -52,7 +52,7 @@ setup
 -- the phases start after the turn's attributes (`^:actor`, then `^:fuel`),
 -- so the attributes are visible in them
 turn.:fuel _
-  ~upkeep; ~main
+  ~upkeep; ^main
 
 -- the actor and their foe, as of a moment in the turn
 #acc actor : player
@@ -80,8 +80,8 @@ main, not winner _
   !can-play X
 
   is X C
+    ^did-cast
     ~activate .^:card C
-    ~did-cast
 
 -- an unspent card in the actor's hand is playable; passing always is
 #acc spent-card : card
@@ -93,11 +93,12 @@ turn _ / can-play pass
 -- casting a real card spends it
 activate .(:card C), (card C), +spent C _S
 
-turn, did-cast, ~turn-complete
+-- main and did-cast share the turn deadline, including the activation.
+turn, did-cast, ^turn-complete
 
 -- after a finished turn, the foe takes one (while fuel remains)
 game, player:foe P Op
-  ( turn .(:actor P) .(:fuel (s F)), (turn-complete) );
+  ( turn .(:actor P) .(:fuel (s F)), turn-complete );
   ( ~turn T, ^:actor T Op, ^:fuel T F )
 
 -- === base combat rules ===

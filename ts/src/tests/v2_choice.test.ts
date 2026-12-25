@@ -293,9 +293,8 @@ turn
 
 // 6d) A constraint must sit at the moment its choice was asked. An
 //     anchor-advancing atom between the `?` and the `!` is an error naming
-//     the line; moving the `!` next to the `?` fixes it. A constraint in
-//     another rule is fine as long as that rule reaches the same moment
-//     (a parenthesized match does not narrow the anchor).
+//     the line; moving the `!` next to the `?` fixes it. A named choice lets
+//     another rule contribute during deliberation.
 {
   const lateProgram = ok(`
 + opt c1
@@ -330,12 +329,9 @@ turn
   + good c2
   + turn
 
-turn
-  ? C
-  ! opt C
-  ~ choice C
+turn, ?(choice C : opt C)
 
-turn, (choice C), ! good C
+turn, choice C, ?(: good C)
 `));
   assert.equal(crossRule.status.kind, "active-choices", `status: ${crossRule.status.kind}`);
   if (crossRule.status.kind !== "active-choices") throw new Error("unreachable");
@@ -395,15 +391,11 @@ game, +thing t1, +thing t2, +thing bad
   ( ~c1 );
   ( ~c1 );
 
-c1
-  ?C
-  !thing C
-  ~it C
+c1, ?(it C : thing C)
 
-c1, (it C), !at C here
+c1, it C, ?(: at C here)
 
-c1
-  ( it C, is C V ); +put V there
+c1, >it C, is C V, +put V there
 `;
   // Phase 1: first c1 surfaces. Options should be {t1, t2} — `bad` is
   // excluded by `! at C here` (no `at bad` row).
@@ -420,7 +412,7 @@ c1
   const choices = captureChoices(r1.store, comp1.activeTerms, [{ tag: "Symbol", name: "t1" }]);
 
   // Phase 2: second c1 surfaces; t1 now has `at t1 there` from the
-  // sub-rule (`( it C, is C V ); +put V there`), so under `@last` it no
+  // continuation (`>it C, is C V, +put V there`), so under `@last` it no
   // longer satisfies `at C here`. Only t2 remains.
   const r2 = runFixpoint(ok(src), 200, 5000, { choices });
   assert.equal(r2.status.kind, "active-choices", `phase2 status: ${r2.status.kind}`);

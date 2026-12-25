@@ -67,9 +67,9 @@ export function mapExpr(e: Expr, f: (t: Term) => Term): Expr {
 //                statically; only matches emit Max/Min)
 //   fact      -> Equal + AssertLt*2 + Emit at (l, top) (anchor becomes
 //                (l, XR) statically)
-//   anchor    -> Emit at (XL, XR) (no fresh moments, no anchor update)
-//   ask       -> like fact, with wrapped (_choose chooseId atom) row
-//   constrain -> like fact, with wrapped (_constrain atom) row
+//   anchor    -> fresh l, keep XR (except for internal exact emits)
+//   ask       -> point ask or named decision interval (_choose)
+//   constrain -> register at the current window (_constrain)
 //
 // All `!` source — single-atom (`!foo`) and compound (`!(a, b)`) — is
 // canonicalized at parse to marker `constrain` with a `subAtoms` list of
@@ -149,6 +149,8 @@ export type RuleAtom =
       tag: "Sub";
       body: RuleAtom[];
       sequence: boolean;
+      // Only generated exception watchers may restore the pre-match window.
+      exceptionPeek?: true;
       span: Span;
     }
   // Exception expression `{p t1..tn => e}` (plans/v2-exceptions.md).

@@ -90,12 +90,10 @@ turn
   const src = `
 + item a, + item b, + p1 a 1, + p2 1, + p3 a 2, + p4 2, + p1 b 9, + p3 b 8, + turn
 
-turn
-  ? X
-  ^ it X
+turn, ?(it X)
 
-turn, (it A), !(p1 A Y, p2 Y)
-  (it B), !(p3 B Y, p4 Y)
+it A, ?(: p1 A Y, p2 Y)
+it B, ?(: p3 B Y, p4 Y)
 `;
   const { store, status } = runFixpoint(ok(src));
   assert.equal(status.kind, "active-choices", `status: ${status.kind}`);

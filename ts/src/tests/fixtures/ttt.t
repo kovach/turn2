@@ -55,9 +55,9 @@ setup
 
 -- a cell is eligible if it hasn't been filled yet (an acc view, so it is
 -- readable at the moment the choice is asked)
-turn
+turn, actor _
   ( ~ el-check );
-  ~ do-choice
+  ^ do-choice
 
 #acc eligible : cell
 cell R C, not taken (cell R C) / eligible (cell R C)
@@ -71,22 +71,16 @@ do-choice
 -- mark the chosen cell as filled. The cell-choice tuple carries the
 -- resolved Cell value once the harness writes the corresponding `is` row.
 turn
-  (actor P)
+  actor P
   choice A
   is A Cell
-  ~ filled Cell P
-
--- a filled cell stays taken
-filled Cell _, + was-filled Cell
-
--- turn-complete: a turn with at least one filled is finished
-turn
-  filled _ _
-  ~ turn-complete
+  + filled Cell P
+  + was-filled Cell
+  ^ turn-complete P
 
 -- after turn is complete, the other player's turn begins
 game, other P Op
-  ( turn, (actor P), (turn-complete) );
+  ( turn, actor P, turn-complete P );
   ( ~ turn, ^ actor Op )
 
 -- 4 win-condition rules

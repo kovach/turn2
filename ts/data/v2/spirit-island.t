@@ -28,12 +28,14 @@ test-entwine
   ~activate .(^it.^val entwine) .(^target s2)
 
 gain-power E, type E major
-  ( ?P, !in-deck P, ~it E P, is P X );
+  ?P, !in-deck P, ~it E P
+
+gain-power E, >it E P, is P X
   ~move X hand;
-  ~forget-power
+  ~forget-power E
 
 forget-power E, ?P, !(at P hand), ~forgot E P
-  is P X, ~move X forgotten-pile
+forget-power E, >forgot E P, is P X, ~move X forgotten-pile
 
 -- To target, choose a source and target land
 target-power E
@@ -70,8 +72,9 @@ may, ?X, !boolean X, is X true, ^true
 activate .(it.val This, card:name This call) .(target T)
   ( ~this-is This );
   ( has-dahan T, ~ok );
-  ( ~gain-power.(^type major).(it.is Gained)
-    (forget-power.forgot.is This) );
+  ( ~gain-power E, ^type E major );
+  >it E P, is P Gained
+  >forgot E F, is F This
   ~play-power.^it.^val Gained
 
 target-power .(:actor S)

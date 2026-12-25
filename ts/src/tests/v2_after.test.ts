@@ -151,6 +151,29 @@ for (const lattice of [false, true]) {
 }
 console.log("PASS: sequence close rejects point continuations in both order modes");
 
+// Ordinary parentheses retain both bounds, including nested emit groups
+// and dot notation. Only the explicit sequence exits the inner episode.
+for (const lattice of [false, true]) {
+  const s = run(`~outer, ~inner
+outer, ((inner)), ~inside
+outer, (~made), ~within
+outer, (inner); ~following
+~owner X, ~property X
+owner.(property), ~dot-result
+`, lattice);
+  for (const [parent, child] of [["inner", "inside"], ["made", "within"], ["property", "dot-result"]] as const) {
+    const a = one(s, parent), b = one(s, child);
+    assert(lessThan(s, a.l, b.l) && lessThan(s, b.r, a.r), `${child} inside ${parent}`);
+  }
+  assert(lessThan(s, one(s, "inner").r, one(s, "following").l));
+  const disjoint = run("~game, ~>early, ~late\ngame, (early), late, +impossible\n", lattice);
+  assert.equal(rows(disjoint, "impossible").length, 0);
+  // The private exception watcher still sees an overlapping later context.
+  const exn = run("~a, +p x, ~ctx\nctx, {p x => +r x}\n", lattice);
+  assert.equal(rows(exn, "p").length, 0);
+  one(exn, "r");
+}
+
 // Even at bot, a caret advances the rule and cannot alter the snapshot it read.
 for (const lattice of [false, true]) {
   const s = run(`#acc seen : item

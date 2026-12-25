@@ -91,21 +91,13 @@ mk-bool
 #acc your-hand : place
 turn.actor.player:hand H / your-hand H
 
--- A `!` sits at the moment its `?` was asked. choose-card asks at its own
--- start, so its constraint comes before `~it` (which moves the rule on), and
--- choose-action adds `!action` from the same moment: `~choose-card D` leaves
--- it at choose-card's start, and the parenthesized `(it D Card)` reads the
--- card without moving it.
+-- The action phase already knows both requirements. Put them together
+-- before publishing the handle, not after observing the later it episode.
 choose-action E
-  ~choose-card D
-  (it D Card)
-  !action Card
-  ~it E Card
-
-choose-card E
+  ~choose-card E
   your-hand H
   ? Card
-  !(at Card H)
+  !(at Card H, action Card)
   ~it E Card
 
 play-action.^it C

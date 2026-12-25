@@ -206,7 +206,7 @@ export function applyExceptions(program: Program): Program {
         span,
         body: [
           { tag: "Atom", marker: "match", atom: { terms: [sym(primeName), ...tFresh] }, span },
-          { tag: "Sub", sequence: false, span, body: [
+          { tag: "Sub", sequence: false, exceptionPeek: true, span, body: [
             { tag: "Atom", marker: "match", atom: { terms: [sym(ctxName), ...vars(U)] }, span },
           ] },
           { tag: "Atom", marker: "anchor", exact: true, atom: { terms: [sym(exnName), ...tFresh] }, span } as AtomRA,
@@ -226,7 +226,7 @@ export function applyExceptions(program: Program): Program {
           body: [
             { tag: "Atom", marker: "match", atom: { terms: [sym(primeName), ...tFresh] }, span },
             { tag: "Atom", marker: "match", atom: { terms: [sym(exnName), ...tFresh] }, span },
-            { tag: "Sub", sequence: false, span, body: [
+            { tag: "Sub", sequence: false, exceptionPeek: true, span, body: [
               { tag: "Atom", marker: "match", atom: { terms: [sym(ctxName), ...vars(U)] }, span },
             ] },
             ...exc.right,
@@ -1070,9 +1070,11 @@ function decomposeBody(
         // assert XR < start < XR. Earlier emits in the group still stand.
         state.out.push({ tag: "Le", a: inner.XR, b: XR, strict: true, span: a.span });
         XL = inner.XR;
+      } else if (!a.exceptionPeek) {
+        // Ordinary grouping (including dot sugar) is temporally transparent.
+        XL = inner.XL;
+        XR = inner.XR;
       }
-      // Non-sequence: outer XL/XR unchanged. The inner's atoms produced
-      // their own SSA running-anchor vars internally; nothing leaks.
       continue;
     }
     if (a.tag === "Atom") {
@@ -1573,7 +1575,7 @@ function decomposeEmit(
   // above is a direct addOrder edge or involves the bot/top sentinels,
   // which `lessThanTok` special-cases as universally comparable. The
   // atoms were pure no-ops — don't re-add them defensively. The anchor
-  // (`^`) case emits no asserts and leaves the anchor untouched.
+  // (`^`) case advances the left endpoint unless marked exact.
   switch (timing) {
     case "episode":
       // `~>p` continues after the episode: `max(XL, r)` is statically `r`
