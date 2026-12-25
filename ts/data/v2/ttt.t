@@ -24,15 +24,15 @@ filled Cell _ / taken Cell
 turn, actor P
   ?C
   !(sq C, not taken C)
-  ~choice C
+  ^choice C
 
 -- The external harness writes `is` rows for each user input
 turn, actor P, choice C, is C Cell
   +filled Cell P
-  ~turn-done
+  ^turn-done
 
 game, other P Op
-  (turn, (actor P, turn-done));
+  (turn, actor P, turn-done);
   not winner _
   ~turn, ^actor Op
 
@@ -47,16 +47,7 @@ setup
   vector X1 Y1 X2 Y2 Dir,
   +adj (cell X1 Y1) (cell X2 Y2) Dir
 
--- Win condition: checked in each turn, over the moves made before it
-turn
-  filled A M
-  adj A B D
-  filled B M
-  adj B C D
-  filled C M
-  ~won M D
-
--- someone has won (persistent), for negation
-turn, (won M _), +has-won M
+-- Read all marks at the end of the turn, including the one just played.
 #acc winner : player
-has-won M / winner M
+filled A M, adj A B D, filled B M, adj B C D, filled C M / winner M
+game, >turn, winner M, +has-won M

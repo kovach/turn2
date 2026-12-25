@@ -2,7 +2,8 @@
 #acc at : item (@last slot)
 put It To / at It To
 
-~game, ( ~setup; ~turn )
+~game
+  ~setup; ~turn
 
 setup
   ~mk a; ~mk b
@@ -23,18 +24,18 @@ mk X, +item X, +icon X
 mk-slot X, +slot X, +icon X
 
 turn
-  ( ~push )
+  ^push
 
 push
   ? It To
   !(at It X, adjacent X To)
   is It I
   is To T
-  ~move I T
-  ~done
+  ~move I T;
+  ^done
 
 game
-  turn, (done) ; ~turn
+  (turn, done); ~turn
 
 game
   turn;
