@@ -18,45 +18,23 @@
 // is a least fixpoint; otherwise the program is assumed well-defined (the
 // section's clause) and a round cap turns divergence into an error.
 //
-// Timing: the snapshot at `m` is fixed by the handler's `settle` hook, which
-// fires once per moment, the first time a walk round with `m` on the
-// frontier is quiet — after every fold and same-moment `^` chain at `m` has
-// settled, before `m` is marked resolved and before any choice at `m`
-// surfaces. It records the watermark `store.accWatermark[m] =
-// tuples.length`; the rows at `m` are a function of the tuples below it
-// (store.ts), so they can be computed then or at any later time with the
-// same result. Rows are written once per moment, so what readers (or a
-// choice's continuation) emit at `m` is not folded into `m`'s acc rows,
-// only into later moments'. A second choice chained at the same moment
-// therefore sees the acc state from before the first.
-//
-// Demand (the default under `runFixpoint`, `accMode: "demand"`): a
-// relation's rows are computed only at moments something reads it
-// (`store.accDemand`): an ordinary rule's acc read or a `not` read's
-// `_acc-at r` read (eval.ts `evalMatch`), or a decision point
-// for the relations some `!(...)` reads (scanned here). Computing a
-// relation computes the relations its acc rules read too (`accClosure`;
-// whole strata), so a moment's rows for any one relation are complete and
-// consistent with any computed later — all come from the same watermark.
-// `settle` computes at once what `m` already demands; demand arriving
-// later is served from the watermark through `demanded` / `run`. The handler is `exclusive` (moment-walk.ts): a walk round in which
-// it writes rows runs no other handler, so readers of late rows fire before
-// anything is judged — the same state the eager mode reaches. Eager mode
-// computes at every settled moment (for displays that draw every moment's
-// rows). Rows written are progress either way: readers wake through the
-// ordinary semi-naive delta.
+// The work frontier freezes a tuple watermark before serving the first
+// read or choice at a moment. Later reads use that same prefix, so a
+// choice's continuation cannot change the snapshot it just observed.
+// Demand comes from ordinary reads, `not` markers and constraint reads at
+// choice points. Serving it computes the transitive read dependencies too;
+// any new rows wake their readers through the ordinary semi-naive delta.
 
 import { choiceMoment } from "./types.js";
 import type { Atom, Term } from "./term.js";
 import { hashconsTerm } from "./hashcons.js";
 import type { AccDecl, Program, Rule, RuleAtom } from "./types.js";
-import { addTuple, candidatesByHead, demandAcc, leastUpperBound, momentCone, tokenOf, type Store } from "./store.js";
-import { costEnter, costExit, inFrame } from "./stats.js";
+import { addTuple, candidatesByHead, demandAcc, leastUpperBound, tokenOf, type Store } from "./store.js";
+import { costEnter, costExit } from "./stats.js";
 import { ACC_MOMENT_VAR, evaluateRule, type AccEvalCtx, type AccRow, type CompiledJs } from "./eval.js";
 import { resolveJsModes, type CompiledJsRel } from "./js-rel.js";
 import { decomposeAccRule, SYM_ACC_AT } from "./expand.js";
 import { accOp, type AccOpDef } from "./acc-ops.js";
-import type { MomentHandler } from "./moment-walk.js";
 
 // Rounds a recursive stratum may take at one moment before the run fails.
 export const ACC_ROUND_CAP = 1000;
@@ -207,7 +185,6 @@ export function computeAccAt(
     span: { line: 0 },
   };
   const cost = store.stats.cost;
-  const cone = inFrame(cost, "acc cone", () => momentCone(store, m));
   for (const stratum of compiled.strata) {
     if (only !== undefined && !stratum.relations.some((r) => only.has(r))) continue;
     for (const rel of stratum.relations) rows.set(rel, []);
@@ -239,14 +216,13 @@ export function computeAccAt(
         },
       };
       if (bound !== undefined) ctx.tupleBound = bound;
-      if (cone !== undefined) ctx.cone = cone;
       for (const rule of stratum.rules) {
         evaluateRule({ ...rule, body: [pin, ...rule.body] }, store, jsFuncs, jsRels, -1, ctx);
       }
       let changed = false;
       for (const rel of stratum.relations) {
         const decl = compiled.decls.get(rel)!;
-        const fresh = foldRelation(store, decl, [...contribs.get(rel)!.values()], m);
+        const fresh = foldRelation(store, decl, [...contribs.get(rel)!.values()]);
         if (!sameRows(store, rows.get(rel)!, fresh)) {
           rows.set(rel, fresh);
           changed = true;
@@ -266,9 +242,8 @@ export function computeAccAt(
 }
 
 // For inspection (the web moment inspector) and displays: the relations'
-// rows at the settled moment `tok`, computed from its watermark — what eager
-// mode would have written there — without writing anything or adding
-// demand. `only` limits the work to those relations and what they read
+// rows at the settled moment `tok`, computed from its watermark, without
+// adding demand or writing tuples. `only` selects relations and dependencies
 // (the result may hold more); omitted, every relation. Undefined when `tok`
 // has not settled (`top` settles last, once every other moment resolved).
 export function accRowsAt(
@@ -288,7 +263,7 @@ export function accRowsAt(
 
 // ρ(⊕ᵢ η(cᵢ)) per key group (§2.2). Generic over the op registry; no
 // op-specific code here.
-function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[], m: Term): AccRow[] {
+function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): AccRow[] {
   const aggCol = decl.aggIndex === null ? null : decl.columns[decl.aggIndex]!;
   const op: AccOpDef<unknown> = aggCol !== null && aggCol.kind === "agg"
     ? accOp(aggCol.op)!
@@ -313,7 +288,7 @@ function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[], m: 
       const v = c.value ?? { tag: "Atom", atom: { terms: [] } };
       acc = op.combine(acc, op.inject(v, c.moment, store, decl.relation), store);
     }
-    const groupMoment = leastUpperBound(store, g.items.map((c) => c.moment)) ?? m;
+    const groupMoment = leastUpperBound(store, g.items.map((c) => c.moment));
     for (const r of op.readout(acc, store)) {
       const terms: Term[] = [];
       let vi = 0;
@@ -345,12 +320,7 @@ function renderMoment(store: Store, m: Term): string {
   return `#${tokenOf(store, m)}`;
 }
 
-export type AccMode = "eager" | "demand";
-
 export interface AccHandlerOptions {
-  // "eager": rows at every settled moment. "demand": only where read. The
-  // handler's default is eager; `runFixpoint` defaults to demand.
-  mode?: AccMode;
   // Relations some `not` reads: computing one also writes its `_acc-at r`
   // point row, which the read waits on (expand.ts decomposeAccRead).
   markers?: ReadonlySet<string>;
@@ -360,18 +330,13 @@ export interface AccHandlerOptions {
   constrainReads?: ReadonlySet<string>;
 }
 
-// The moment handler (§5.5). `settle` fixes the snapshot (the watermark)
-// and computes it when wanted; `demanded` / `run` serve demand at
-// already-settled moments. One handler per store (it keeps a cursor into
-// the store's `_choose` rows).
+// One per store: retain a cursor into the store's `_choose` rows.
 export function accHandler(
   compiled: CompiledAcc,
   jsFuncs: Map<string, CompiledJs>,
   jsRels: Map<string, CompiledJsRel[]>,
   opts: AccHandlerOptions = {},
-): MomentHandler & { scanChoices(store: Store): void } {
-  const mode = opts.mode ?? "eager";
-  const all = [...compiled.decls.keys()];
+) {
   let choiceSeen = 0;
   const scanChoices = (store: Store): void => {
     if (opts.constrainReads === undefined || opts.constrainReads.size === 0) return;
@@ -381,14 +346,14 @@ export function accHandler(
       for (const rel of opts.constrainReads) demandAcc(store, tok, rel);
     }
   };
-  // Compute the relations wanted at `m` (all of them when eager, else the
-  // demanded ones not yet computed) and those they read, from its
-  // watermark, and write their rows and markers. True iff a tuple was added.
-  const compute = (store: Store, m: Term, tok: number): boolean => {
+  // Serve pending demand from the frozen snapshot. Even zero-row results
+  // retire the request. Return true only if readers have new tuples.
+  const serve = (store: Store, tok: number): boolean => {
+    const m = store.momentTerms.get(tok)!;
     store.accPending.delete(tok);
     let done = store.accComputed.get(tok);
     if (done === undefined) { done = new Set(); store.accComputed.set(tok, done); }
-    const want = (mode === "eager" ? all : [...(store.accDemand.get(tok) ?? [])]).filter((r) => !done.has(r));
+    const want = [...store.accDemand.get(tok)!].filter((r) => !done.has(r));
     const need = accClosure(compiled, want);
     for (const r of need) done.add(r);
     let any = false;
@@ -415,29 +380,5 @@ export function accHandler(
     if (frame !== undefined) costExit(store.stats.cost!, frame);
     return any;
   };
-  return {
-    name: "acc",
-    scanChoices,
-    exclusive: true,
-    // Pending demand at a settled moment (frontier or resolved): compute it
-    // from the watermark. Anything else is left to `settle`.
-    run(store, m) {
-      const tok = tokenOf(store, m);
-      if (!store.accPending.has(tok) || !store.settled.has(tok)) return { progress: false, blocked: false };
-      return { progress: compute(store, m, tok), blocked: false };
-    },
-    demanded(store) {
-      scanChoices(store);
-      const out: number[] = [];
-      for (const tok of store.accPending) if (store.settled.has(tok)) out.push(tok);
-      return out;
-    },
-    settle(store, m) {
-      const tok = tokenOf(store, m);
-      store.accWatermark.set(tok, store.tuples.length);
-      scanChoices(store);
-      if (mode === "demand" && !store.accPending.has(tok)) return false;
-      return compute(store, m, tok);
-    },
-  };
+  return { scanChoices, serve };
 }

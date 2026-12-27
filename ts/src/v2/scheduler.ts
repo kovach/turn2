@@ -1,27 +1,17 @@
-// v2 scheduler: the non-monotone part of a program, packaged as moment
-// handlers for the moment walk (moment-walk.ts, plans/v2-moment-walk.md).
-// Reads store contents at outer-loop quiescence to find blocked choose rows
-// and unanswered exception checks; the walk decides *when* each handler runs
-// (at the minimal unresolved moments). `#acc` relations have their own
-// handler (acc.ts). Knows nothing about rule continuations — paused work
-// lives entirely in the store.
+// Choice and exception operations used at quiescence by work-frontier.ts
+// and fixpoint.ts. Paused work lives entirely in the store.
 
 import type { Atom, Term } from "./term.js";
 import { refTagOf } from "./hashcons.js";
 import {
-  addOrder,
   addTuple,
   candidatesByHead,
-  comparable,
   intervalContains,
-  lessEq,
   tokenOf,
   type Store,
 } from "./store.js";
-import type { Actor, BlockedChoose, ComponentOptions, Rule, RuleAtom } from "./types.js";
+import type { Actor, BlockedChoose, ComponentOptions } from "./types.js";
 import { choiceMoment, isActor } from "./types.js";
-import type { MomentHandler } from "./moment-walk.js";
-
 
 // Dead-choice marker head: `_dead-choice <activeTerm>`, emitted by the
 // fixpoint loop when an earliest-tier choice component has zero option
@@ -197,34 +187,8 @@ export function installIs(store: Store, moment: Term, { activeTerm, value }: Rng
   addTuple(store, { terms: [{ tag: "Symbol", name: "is" }, activeTerm, value, id] }, moment, store.top);
 }
 
-// ----- Moment handlers (plans/v2-moment-walk.md) -----
-
-// Exception default checks (expand.ts decomposeExnCheck): each `_exn-wait
-// (flag pat) id` row at `[l, r]` is answered once, with `_exn-clear` when no
-// `flag pat` tuple is alive at `l` and `_exn-held` otherwise. Handlers run
-// only after the inner loop is quiet, so every watcher that can flag the
-// tuple has fired. A wait row at an already-settled moment (a chained
-// exception's default re-emitting at the tuple's own start) is `demanded`.
-export function exceptionCheckHandler(): MomentHandler {
-  return {
-    name: "exception-check",
-    run(store, m) {
-      const mTok = tokenOf(store, m);
-      let progress = false;
-      for (const w of pendingExnWaits(store)) {
-        if (tokenOf(store, w.l) !== mTok) continue;
-        if (answerExnWait(store, w)) progress = true;
-      }
-      return { progress, blocked: false };
-    },
-    demanded(store) {
-      const out = new Set<number>();
-      for (const w of pendingExnWaits(store)) out.add(tokenOf(store, w.l));
-      return out;
-    },
-  };
-}
-
+// The frontier answers `_exn-wait (flag pat) id` once the rules are quiet
+// at its left endpoint, including waits introduced by chained exceptions.
 interface ExnWait { pattern: Term; id: Term; l: Term; r: Term }
 
 export function pendingExnWaits(store: Store): ExnWait[] {
@@ -265,24 +229,4 @@ export function answerExnWait(store: Store, w: ExnWait): boolean {
   }
   const answer: Term = { tag: "Symbol", name: flagged ? "_exn-held" : "_exn-clear" };
   return addTuple(store, { terms: [answer, w.pattern, w.id] }, w.l, w.r);
-}
-
-// Choices: a moment with an unresolved `_choose` row is blocked. Surfacing,
-// dead-choice marking and rng resolution stay in fixpoint.ts — they need
-// the whole blocked set and end the loop. A late choose row at a resolved
-// moment is `demanded` so it surfaces instead of hiding behind the frontier.
-export function choiceHandler(): MomentHandler {
-  return {
-    name: "choice",
-    run(store, m) {
-      const mTok = tokenOf(store, m);
-      const blocked = collectBlockedChooses(store).some((c) => tokenOf(store, c.moment) === mTok);
-      return { progress: false, blocked };
-    },
-    demanded(store) {
-      const out = new Set<number>();
-      for (const c of collectBlockedChooses(store)) out.add(tokenOf(store, c.moment));
-      return out;
-    },
-  };
 }

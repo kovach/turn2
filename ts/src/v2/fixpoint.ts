@@ -1,10 +1,5 @@
-// Outer loop. The inner loop runs all rules to quiescence (the monotone
-// part; no agg or choice knowledge). At quiescence the moment walk
-// (moment-walk.ts, plans/v2-moment-walk.md) runs the non-monotone part —
-// the handlers in scheduler.ts — at the minimal unresolved moments: if any
-// handler adds tuples we re-enter the inner loop; otherwise unblocked
-// frontier moments are marked resolved and the walk advances; when every
-// frontier moment is blocked on a choice, the choices there surface.
+// Drain monotone rules, then service minimal outstanding work. New tuples
+// wake the rule loop; a quiet frontier exposes choices or ends the run.
 
 import type { Actor, ComponentOptions, FixpointStatus, Program, ProvLink, Rule } from "./types.js";
 import { maxActor } from "./types.js";
@@ -14,18 +9,14 @@ import { compileJsRels, type CompiledJsRel } from "./js-rel.js";
 import { type Store, createStore, candidatesByHead, demandAcc, intern, tokenOf, GasError } from "./store.js";
 import { applyExceptions, expand } from "./expand.js";
 import {
-  choiceHandler,
-  exceptionCheckHandler,
   installIs,
-  collectBlockedChooses,
   markDeadChoice,
   programSeededRandom,
   resolveRngChoice,
   type RngCommit,
 } from "./scheduler.js";
 import { runWorkRound, finishWork } from "./work-frontier.js";
-import { markResolved, settleMoments, runWalkRound, type MomentHandler } from "./moment-walk.js";
-import { accHandler, accRowsAt, compileAcc, type AccMode } from "./acc.js";
+import { accHandler, accRowsAt, compileAcc } from "./acc.js";
 import { renderTermShallow } from "./print.js";
 import { checkConstrainPlacement, computeComponents, type ConstraintPlacementError } from "./constraint-query.js";
 import { attachRules, costEnter, costExit, inFrame } from "./stats.js";
@@ -57,17 +48,8 @@ export function runFixpoint(
   gas = 200,
   tupleGas = 5000,
   // `choices`: portable bindings captured from earlier runs, not program text.
-  // `lattice`: moment-lattice semantics for max/min (store.ts "Moment
-  // lattice"); off = the original fail-on-incomparable semantics.
-  // `freeLattice`: symbolic joins, meets and clamped generators; takes
-  // precedence over `lattice` when both options are set.
-  // `scheduler`: "work" orders demand barriers only (free lattice, demand mode).
-  // `accMode`: "demand" (default) computes `#acc` rows only at moments
-  // something reads them; "eager" computes them at every settled moment
-  // (displays that draw every moment's rows). Ordinary tuples are the same
-  // either way (acc.ts). `argIndex: false` turns off the argument indexes
-  // (store.ts `argIndexFor`; results are the same, for A/B checks).
-  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; freeLattice?: boolean; scheduler?: "walk" | "work"; accMode?: AccMode; argIndex?: boolean },
+  // `argIndex: false` disables argument indexes for A/B checks.
+  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; argIndex?: boolean },
 ): FixpointResult {
   // Eliminate `{...}` exception atoms first: the generated rules are part
   // of the program the handlers see.
@@ -75,13 +57,7 @@ export function runFixpoint(
   const expanded = expand(program);
   const jsFuncs = compileJsDefs(expanded.jsDefs);
   const jsRelFuncs = compileJsRels(expanded.jsRels);
-  if (options?.scheduler === "work" && options.accMode === "eager") {
-    throw new Error("work scheduler requires demand-mode aggregates");
-  }
-  const store = createStore({
-    scheduler: options?.scheduler ?? "walk", freeLattice: options?.freeLattice ?? false,
-    lattice: options?.lattice ?? false, argIndex: options?.argIndex ?? true,
-  });
+  const store = createStore({ argIndex: options?.argIndex ?? true });
   store.tupleGas = tupleGas;
   store.stats.enabled = options?.stats === true;
   if (options?.profile === true) store.stats.cost = { entries: new Map(), cur: undefined };
@@ -153,33 +129,25 @@ export function runFixpoint(
       return accAtMemo.get(key);
     },
   };
-  // The non-monotone part, as moment handlers (plans/v2-moment-walk.md).
-  const aggregates = accHandler(compiledAcc, jsFuncs, jsRelFuncs, {
-    mode: options?.accMode ?? "demand", markers: markerReads, constrainReads,
-  });
-  let totalIters = 0;
+  const aggregates = accHandler(compiledAcc, jsFuncs, jsRelFuncs, { markers: markerReads, constrainReads });
   const rngCommits: RngCommit[] = [];
 
   // The run's outermost cost frame: its self time is what no rule, fold or
-  // handler frame claims (the inner loop's sweep, the moment walk, choice
+  // handler frame claims (the inner loop's sweep, the work frontier, choice
   // components).
   const cost = store.stats.cost;
   const frame = cost !== undefined ? costEnter(cost, "engine", 0, "engine (rest)") : undefined;
   try {
-    const result = runLoop(expanded, store, gas, totalIters, jsFuncs, jsRelFuncs, aggregates, options?.random, rngCommits, choiceMap(options?.choices ?? []));
-    resolveExceptionProvenance(store, program.provLinks);
-    if (store.work) finishWork(store);
+    const result = runLoop(expanded, store, gas, jsFuncs, jsRelFuncs, aggregates, options?.random, rngCommits, choiceMap(options?.choices ?? []));
     return { ...result, rules: expanded.rules, ...accAt };
   } catch (e) {
-    if (e instanceof GasError) {
-      if (store.work) finishWork(store);
-      // Partial (gas-limited) stores feed the views too — fix up their
-      // provenance as well.
-      resolveExceptionProvenance(store, program.provLinks);
-      return { store, iterations: totalIters, status: { kind: "gas", iterations: totalIters, tuples: store.tuples.length }, rules: expanded.rules, rngCommits, ...accAt };
-    }
-    throw e;
+    if (!(e instanceof GasError)) throw e;
+    const iterations = store.stats.iterations.length;
+    return { store, iterations, status: { kind: "gas", iterations, tuples: store.tuples.length }, rules: expanded.rules, rngCommits, ...accAt };
   } finally {
+    // Partial (gas-limited) stores feed the views too.
+    finishWork(store);
+    resolveExceptionProvenance(store, program.provLinks);
     if (frame !== undefined) costExit(cost!, frame);
   }
 }
@@ -299,8 +267,8 @@ function lateConstraintStatus(store: Store, e: ConstraintPlacementError): Fixpoi
   };
 }
 
-function runLoop(expanded: Program, store: Store, gas: number, startIters: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, aggregates: ReturnType<typeof accHandler>, explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
-  let totalIters = startIters;
+function runLoop(expanded: Program, store: Store, gas: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, aggregates: ReturnType<typeof accHandler>, explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
+  let totalIters = 0;
   // The random stream is latched at the first rng roll: an explicitly
   // passed options.random wins (harness control); else a program-provided
   // seed (`+ rng-seed n`, read from the store — asserted rules have run to
@@ -308,7 +276,6 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
   // after the latch have no effect ("seed once, at startup").
   let random: (() => number) | null = explicitRandom ?? null;
   const cost = store.stats.cost;
-  const handlers: MomentHandler[] = [choiceHandler(), exceptionCheckHandler(), aggregates];
   const ranOnce = new Set<Rule>();
   while (true) {
     const innerIters = inFrame(cost, "inner-loop sweeps", () => innerLoop(expanded, store, gas - totalIters, jsFuncs, jsRelFuncs, ranOnce));
@@ -317,38 +284,8 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
       return { store, iterations: totalIters, status: { kind: "gas", iterations: totalIters, tuples: store.tuples.length }, rngCommits };
     }
 
-    // The moment walk (plans/v2-moment-walk.md). Each round runs every
-    // handler at the frontier (minimal unresolved moments) and at any
-    // resolved moment a handler demanded. Rounds that add tuples hand back
-    // to the inner loop; rounds that add nothing resolve their unblocked
-    // frontier moments and continue without re-running the rules (nothing
-    // changed). Only when every frontier moment is blocked do the choices
-    // there surface.
-    let round = store.work
-      ? inFrame(cost, "work frontier", () => runWorkRound(store, aggregates))
-      : inFrame(cost, "walk rounds", () => runWalkRound(store, handlers));
-    let resolvedProgress = false;
-    while (!store.work && !round.progress && !round.exhausted) {
-      // A quiet round: the folds at every frontier moment have settled.
-      // Settle hooks run now — before anything is marked and before choices
-      // surface (acc rows; plans/v2-choice-components-by-moment.md step 6).
-      // Rows written here are progress: readers must see them, and may emit
-      // at the same moment (even a new `?`), so hand back to the inner loop.
-      if (inFrame(cost, "walk settle", () => settleMoments(store, handlers, round.frontier))) {
-        resolvedProgress = true;
-        break;
-      }
-      const toMark = round.frontier.filter((tok) => !round.blocked.has(tok));
-      if (toMark.length === 0) break;
-      inFrame(cost, "walk mark resolved", () => markResolved(store, toMark));
-      round = inFrame(cost, "walk rounds", () => runWalkRound(store, handlers));
-    }
-    if (resolvedProgress) {
-      store.iteration++;
-      swapHeads(store);
-      continue;
-    }
-    if (round.exhausted) {
+    const round = inFrame(cost, "work frontier", () => runWorkRound(store, aggregates));
+    if (round.kind === "exhausted") {
       // Check any constraints added after their choices were resolved.
       const misplaced = checkConstrainPlacement(store);
       if (misplaced !== null) {
@@ -356,28 +293,17 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
       }
       return { store, iterations: totalIters, status: { kind: "done" }, rngCommits };
     }
-    if (round.progress) {
+    if (round.kind === "progress") {
       // Semi-naive: rows emitted by the handlers (acc rows, exception
       // checks, `_acc-at`) are the next inner-loop pass's delta.
       store.iteration++;
       swapHeads(store);
       continue;
     }
-    // Every frontier moment (and every late demanded one) is blocked on a
-    // choice. Surface the components at those moments only: a choice asked
-    // at a later moment is resolved later, even when a constrain row ties it
-    // to one asked here (plans/v2-choice-components-by-moment.md).
-    if (round.blocked.size === 0) {
-      // A round with nothing to run is `exhausted`; one with no progress and
-      // no block resolves its frontier above. Only a handler that reports
-      // neither for a demanded moment could land here.
-      throw new Error("internal: moment walk stalled with no progress, no block, and moments pending");
-    }
-    const cc = inFrame(cost, "choice components", () => {
-      const choices = collectBlockedChooses(store);
-      const seedChoices = choices.filter((c) => round.blocked.has(tokenOf(store, c.moment)));
-      return computeComponents(store, choices, seedChoices, jsRelFuncs);
-    });
+    // Only seed components at minimal blocked moments. Later choices may
+    // share constraints with them, but must not surface yet.
+    const cc = inFrame(cost, "choice components", () =>
+      computeComponents(store, round.choices, round.seeds, jsRelFuncs));
     if (cc.kind === "late-constraint-error") {
       return { store, iterations: totalIters, status: lateConstraintStatus(store, cc), rngCommits };
     }
@@ -471,7 +397,7 @@ function readsNothing(rule: Rule): boolean {
 function innerLoop(program: Program, store: Store, gas: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, ran: Set<Rule>): number {
   let iter = 0;
   while (iter < gas) {
-    const before = storeSize(store);
+    const before = store.tuples.length;
     const dupesBefore = store.tupleDupes;
     let rulesRan = 0;
     let rulesSkipped = 0;
@@ -502,7 +428,7 @@ function innerLoop(program: Program, store: Store, gas: number, jsFuncs: Map<str
       rulesRan++;
       evaluateRule(rule, store, jsFuncs, jsRelFuncs, i);
     }
-    const after = storeSize(store);
+    const after = store.tuples.length;
     store.stats.iterations.push({
       iter: store.iteration,
       tuplesAdded: after - before,
@@ -525,8 +451,4 @@ function innerLoop(program: Program, store: Store, gas: number, jsFuncs: Map<str
 function swapHeads(store: Store): void {
   store.prevHeads = store.currHeads;
   store.currHeads = new Set();
-}
-
-function storeSize(store: Store): number {
-  return store.tuples.length + store.edgeSet.size;
 }
