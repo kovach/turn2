@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
 import { describeErrorStatus, captureChoices, runFixpoint, type ChoiceInput } from "../v2/fixpoint.js";
 import type { Atom, Term } from "../v2/term.js";
-import { tokenOf, type Store } from "../v2/store.js";
+import { ensureDisplayGraph, tokenOf, type Store } from "../v2/store.js";
 import { expandTerm } from "../v2/hashcons.js";
 
 function ok(input: string) {
@@ -148,7 +148,7 @@ assert.throws(() => runFixpoint(ok("^ is c v\n")), /(?=.*\bis\b)(?=.*\bchoices\b
 
 // 5) Two independent chooses at one moment surface together, as two
 //    components. With an anchor-advancing atom between them, only the
-//    earlier one surfaces; the later stays blocked until the walk reaches it.
+//    earlier one surfaces; the later stays blocked until the first is answered.
 {
   const same = `
 + cell c1
@@ -215,6 +215,8 @@ turn
   // is resolved, and it is blocked only by its own choice.
   const m = tokenOf(store, status.components[0]!.moment);
   assert.ok(store.settled.has(m) && !store.resolved.has(m));
+  ensureDisplayGraph(store);
+  assert(store.orderBwd.has(m));
   for (const p of store.orderBwd.get(m) ?? []) assert.ok(store.resolved.has(p), "predecessors are resolved");
   console.log("PASS: a shared _constrain row joins two choices asked at one moment");
 }

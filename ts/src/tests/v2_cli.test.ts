@@ -91,9 +91,8 @@ const OPTS: RunOptions = { ...DEFAULT_OPTIONS };
     "  κ₁ := ⟨l₁ r₁ l₂ r₂ xl₁ xr₁⟩",
     "  l₃ = mom@3(κ₁).l",
     "  r₃ = mom@3(κ₁).r",
-    "  + xl₁ < l₃",
-    "  + l₃ < r₃",
-    "  + r₃ < xr₁",
+    "  + xl₁ < l₃ < xr₁",
+    "  + l₃ < r₃ < xr₁",
     "  κ₂ := ⟨l₁ r₁ l₂ r₂⟩",
     "  + c id@3(κ₂):_ id@3(κ₂):_emitId @ [l₃, r₃]",
   ].join("\n"));

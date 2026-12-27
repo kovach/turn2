@@ -7,10 +7,10 @@ import { lessThan, tokenOf } from "../v2/store.js";
 import { choiceInputs } from "../v2/scenario.js";
 
 const example = readFileSync(new URL("../../data/v2/choice-intervals.t", import.meta.url), "utf8");
-function run(src: string, choices: ChoiceInput[] = [], lattice: boolean | "free" | "work" = false) {
+function run(src: string, choices: ChoiceInput[] = []) {
   const p = parse(src);
   if ("message" in p) throw new Error(`line ${p.line}: ${p.message}`);
-  return runFixpoint(p, 500, 5000, { choices, lattice: lattice === true, freeLattice: typeof lattice === "string", scheduler: lattice === "work" ? "work" : "walk", random: () => 0 });
+  return runFixpoint(p, 500, 5000, { choices, random: () => 0 });
 }
 function rows({ store }: FixpointResult, head: string) {
   return (store.byHead.get(head) ?? []).map(i => store.tuples[i]!);
@@ -27,8 +27,8 @@ function answer({ store, status }: FixpointResult, want: string) {
   if (typeof inputs === "string") throw new Error(inputs);
   return inputs;
 }
-for (const lattice of [false, true, "free", "work"] as const) {
-  const child = run(example, [], lattice);
+{
+  const child = run(example);
   assert.deepEqual(menu(child), ["coast", "inland"]);
   const a = rows(child, "source")[0]!, b = rows(child, "destination")[0]!, t = rows(child, "pick-terrain")[0]!;
   const s = child.store;
@@ -36,10 +36,10 @@ for (const lattice of [false, true, "free", "work"] as const) {
   assert.equal(tokenOf(s, a.r), tokenOf(s, b.r));
   assert(lessThan(s, t.r, a.r));
   const coast = answer(child, "coast");
-  const joint = run(example, coast, lattice);
+  const joint = run(example, coast);
   assert.deepEqual(menu(joint), ["bay,hill", "quay,bay"]);
-  assert.deepEqual(menu(run(example, answer(child, "inland"), lattice)), ["hill,quay"]);
-  const done = run(example, [...coast, ...answer(joint, "quay,bay")], lattice);
+  assert.deepEqual(menu(run(example, answer(child, "inland"))), ["hill,quay"]);
+  const done = run(example, [...coast, ...answer(joint, "quay,bay")]);
   assert.equal(done.status.kind, "done");
   const travel = rows(done, "travel")[0]!;
   assert.equal(renderAtom(done.store, travel.atom), "travel red quay bay");

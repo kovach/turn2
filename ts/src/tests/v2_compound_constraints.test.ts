@@ -46,9 +46,7 @@ function optionSet(store: Store, options: Term[][]): Set<string> {
 
 // 1) Shared existential joins two sub-atoms. With `prop` and `link` facts
 //    laid down, only pairs (A, B) for which there exists an X with
-//    `prop A X` and `link X B` should appear as options. (Kept small —
-//    many sibling facts at the root run into the moment-ordering
-//    limitation that's orthogonal to this feature.)
+//    `prop A X` and `link X B` should appear as options.
 {
   const src = `
 + prop a 10
@@ -76,11 +74,6 @@ turn
 //    other: each block is independent. We construct a case where capture
 //    would forbid all options but block-scoping yields one.
 {
-  // All `+` facts go in ONE rule (no blank lines) so AssertLt orders
-  // them; separate rules at the root have incomparable moments (see
-  // v2_store test 4). The two `!(...)` rules below come *after* the
-  // fact block.
-  //
   // Item 'a' has p1 a 1 / p2 1 (first rule's Y=1) AND p3 a 2 / p4 2
   // (second rule's Y=2). If Ys captured each other across rules, no
   // single Y would satisfy both blocks — options would be empty.

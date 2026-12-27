@@ -7,10 +7,10 @@ import { lessThan, type Store } from "../v2/store.js";
 import { renderTermShallow } from "../v2/print.js";
 import type { Term } from "../v2/term.js";
 
-function run(src: string, lattice = false): Store {
+function run(src: string): Store {
   const p = parse(src);
   if ("message" in p) throw new Error(`parse error line ${p.line}: ${p.message}`);
-  const { store, status } = runFixpoint(p, 200, 5000, { lattice });
+  const { store, status } = runFixpoint(p, 200, 5000);
   assert.equal(status.kind, "done");
   return store;
 }
@@ -94,7 +94,7 @@ function parseError(src: string): string {
   console.log("PASS: ';' still sequences");
 }
 
-// 7) lattice mode: sibling facts join, and `>` then moves past an episode
+// 7) Sibling facts join, and `>` then moves past an episode
 // on top of the joined start — `after a b` lands after both pins began and
 // after warmup ended
 {
@@ -104,12 +104,9 @@ setup, +n b
 n X, +pin X
 pin A, pin B, >warmup, ~after A B
 `;
-  // By default only `a a` fires: `pin b` is not ordered against warmup's
-  // end, so the `>warmup` step's max fails (and so do the cross pairs).
-  assert.equal(rows(run(src, false), "after").length, 1, "only a a by default");
-  const s = run(src, true);
+  const s = run(src);
   const after = rows(s, "after");
-  assert.equal(after.length, 4, "all pairs in lattice mode");
+  assert.equal(after.length, 4, "all pairs");
   const w = one(s, "warmup");
   const pinStart = (name: string): Term =>
     s.tuples.find((t) => renderTermShallow(s, t.atom.terms[0]!) === "pin" &&
@@ -138,50 +135,50 @@ pin A, pin B, >warmup, ~after A B
 }
 
 // 9) A sequence may resume only strictly before its enclosing deadline.
-for (const lattice of [false, true]) {
-  const s = run("~a\na, ^p same\na, ~p inner\na, (p X); +q X\n", lattice);
+{
+  const s = run("~a\na, ^p same\na, ~p inner\na, (p X); +q X\n");
   one(s, "q");
   const q = s.tuples.find((t) => renderTermShallow(s, t.atom.terms[0]!) === "q")!;
   assert.equal(renderTermShallow(s, q.atom.terms[1]!), "inner");
   assert(lessThan(s, q.l, one(s, "a").r));
 
-  const point = run("~a\na, (+p); +q\n", lattice);
+  const point = run("~a\na, (+p); +q\n");
   one(point, "p"); // the guard must not suppress the group's own effects
   assert.equal(rows(point, "q").length, 0);
 }
-console.log("PASS: sequence close rejects point continuations in both order modes");
+console.log("PASS: sequence close rejects point continuations");
 
 // Ordinary parentheses retain both bounds, including nested emit groups
 // and dot notation. Only the explicit sequence exits the inner episode.
-for (const lattice of [false, true]) {
+{
   const s = run(`~outer, ~inner
 outer, ((inner)), ~inside
 outer, (~made), ~within
 outer, (inner); ~following
 ~owner X, ~property X
 owner.(property), ~dot-result
-`, lattice);
+`);
   for (const [parent, child] of [["inner", "inside"], ["made", "within"], ["property", "dot-result"]] as const) {
     const a = one(s, parent), b = one(s, child);
     assert(lessThan(s, a.l, b.l) && lessThan(s, b.r, a.r), `${child} inside ${parent}`);
   }
   assert(lessThan(s, one(s, "inner").r, one(s, "following").l));
-  const disjoint = run("~game, ~>early, ~late\ngame, (early), late, +impossible\n", lattice);
+  const disjoint = run("~game, ~>early, ~late\ngame, (early), late, +impossible\n");
   assert.equal(rows(disjoint, "impossible").length, 0);
   // An overlapping but later context cannot intercept.
-  const exn = run("~a, +p x, ~ctx\nctx, {p x => +r x}\n", lattice);
+  const exn = run("~a, +p x, ~ctx\nctx, {p x => +r x}\n");
   one(exn, "p");
   assert.equal(rows(exn, "r").length, 0);
 }
 
 // Even at bot, a caret advances the rule and cannot alter the snapshot it read.
-for (const lattice of [false, true]) {
+{
   const s = run(`#acc seen : item
 p X / seen X
 not seen a, ^p a, seen a, ^later a
 seen a, +retroactive
 ^seed, ^next
-`, lattice);
+`);
   assert(lessThan(s, s.bot, one(s, "seed").l));
   assert(lessThan(s, one(s, "seed").l, one(s, "next").l));
   assert(lessThan(s, s.bot, one(s, "p").l));

@@ -1,7 +1,7 @@
 // Tests for `#acc` relations (plans/v2-acc-relations.md).
 //
 // An acc relation's rows are computed by `body / head` rules from the state
-// alive at a moment and written as point rows when the moment walk resolves
+// alive at a moment and written as point rows on demand at
 // that moment; ordinary rules read them at their anchor's left endpoint.
 // The op registry (acc-ops.ts) is checked against its monoid laws.
 
@@ -9,17 +9,12 @@ import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
 import { runFixpoint } from "../v2/fixpoint.js";
 import {
-  addOrder,
-  addTuple,
-  createStore,
   intern,
   tokenOf,
   type Store,
 } from "../v2/store.js";
 import { expandTerm } from "../v2/hashcons.js";
 import { ACC_OPS, accOp, natValue, type AccOpDef } from "../v2/acc-ops.js";
-import { accHandler, compileAcc, computeAccAt } from "../v2/acc.js";
-import { frontier, markResolved, settleMoments, unresolvedMoments } from "../v2/moment-walk.js";
 import type { Atom, Term } from "../v2/term.js";
 
 function sym(name: string): Term { return { tag: "Symbol", name }; }
@@ -153,7 +148,7 @@ c, damage you D, ^undamaged D
   assert.deepEqual(withHead(store, "at-b"), ["at-b me 7"]);
   assert.deepEqual(withHead(store, "at-c"), ["at-c me 12"]);
   assert.deepEqual(withHead(store, "undamaged"), [], "no row for an absent key");
-  assert.deepEqual(unresolvedMoments(store), []);
+  assert.deepEqual(store.resolved, new Set(store.momentTerms.keys()));
   console.log("PASS: @sum sampled at the anchor start; absent keys have no row");
 }
 
@@ -222,24 +217,14 @@ c, occupancy L N, ^occ L N
 c, crowded L, ^crowded-c L
 c, n N, ^total N
 `;
-  for (const accMode of ["demand", "eager"] as const) {
-    const { store, status } = runFixpoint(ok(src4), 200, 5000, { accMode });
-    assert.equal(status.kind, "done");
-    assert.deepEqual(withHead(store, "occ"), [`occ here ${three}`, "occ there (s z)"]);
-    assert.deepEqual(withHead(store, "crowded-c"), ["crowded-c here"]);
-    assert.deepEqual(withHead(store, "total"), ["total (s (s (s (s z))))"]);
-    // The keyless count has its zero row at bot (nothing alive there) —
-    // written when every settled moment is computed; nobody reads `n` at
-    // bot, so under demand there is no row there.
-    const nAtBot = store.tuples.filter((t) =>
-      rt(store, t.atom.terms[0]!) === "n" && tokenOf(store, t.l) === store.botTok);
-    if (accMode === "eager") {
-      assert.equal(nAtBot.length, 1);
-      assert.equal(ra(store, nAtBot[0]!.atom), "n z");
-    } else {
-      assert.equal(nAtBot.length, 0);
-    }
-  }
+  const { store, status, accAt } = runFixpoint(ok(src4), 200, 5000);
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "occ"), [`occ here ${three}`, "occ there (s z)"]);
+  assert.deepEqual(withHead(store, "crowded-c"), ["crowded-c here"]);
+  assert.deepEqual(withHead(store, "total"), ["total (s (s (s (s z))))"]);
+  // Nobody reads `n` at bot. Inspect its zero row without storing it.
+  assert.deepEqual(accAt!(store.botTok)!.get("n")!.map(r => rt(store, r.terms[0]!)), ["z"]);
+  assert(!store.accComputed.has(store.botTok));
   console.log("PASS: @count under a wildcard, threshold pattern, keyless zero row");
 }
 
@@ -387,7 +372,7 @@ after, n N, +seen N
     assert.equal(status.kind, "done");
     // `^opt` lives inside `pick`; at `after`'s start nothing is alive.
     assert.deepEqual(withHead(store, "seen"), ["seen z"]);
-    assert.deepEqual(unresolvedMoments(store), []);
+    assert.deepEqual(store.resolved, new Set(store.momentTerms.keys()));
   }
   console.log("PASS: an acc read waits for a pending choice below its moment");
 }
@@ -449,14 +434,27 @@ seed _, n X, ^got X
   console.log("PASS: a diverging recursive stratum reports the round cap");
 }
 
+// Two independent inputs and a rule that reads their sum at their join.
+function hitMoments() {
+  const run = runFixpoint(ok(`
+#acc damage : e @sum
+hit X A / damage X (@sum A)
+~phase
+phase, +hit me 3
+phase, +hit me 4
+hit me 3, hit me 4, damage me N, +total N
+`));
+  assert.equal(run.status.kind, "done");
+  const { store } = run;
+  const start = (head: string, i: number) => store.tuples[store.byHead.get(head)![i]!]!.l;
+  return { ...run, m1: start("hit", 0), m2: start("hit", 1), j: start("damage", 0) };
+}
+
 // ===== 12) Op laws ===========================================================
 {
   // Per-op samples: value terms in the op's domain, plus out-of-domain
   // terms η must reject. A registry entry without samples fails.
-  const s = createStore();
-  const m1 = intern(s, sym("m1")), m2 = intern(s, sym("m2")), j = intern(s, sym("j"));
-  addOrder(s, m1, j);
-  addOrder(s, m2, j);
+  const { store: s, m1, m2, j } = hitMoments();
   const V = (t: Term): Term => intern(s, t);
   const samples: Record<string, { ok: [Term, Term][]; bad: Term[] }> = {
     sum: { ok: [[V(sym("3")), m1], [V(sym("4")), m2], [V(sym("5")), j]], bad: [V(sym("x")), V(peano(2))] },
@@ -506,33 +504,19 @@ seed _, n X, ^got X
   console.log(`PASS: monoid laws hold for ${Object.keys(ACC_OPS).length} ops`);
 }
 
-// ===== 13) Store-level handler: rows at bot, the inputs, and their join ======
+// ===== 13) Snapshots at bot, the inputs, their join, and top =================
 {
-  const s = createStore();
-  const m1 = intern(s, sym("m1")), m2 = intern(s, sym("m2")), j = intern(s, sym("j"));
-  addOrder(s, m1, j);
-  addOrder(s, m2, j);
-  addTuple(s, { terms: [intern(s, sym("hit")), intern(s, sym("me")), intern(s, sym("3")), intern(s, sym("id1"))] }, m1, s.top);
-  addTuple(s, { terms: [intern(s, sym("hit")), intern(s, sym("me")), intern(s, sym("4")), intern(s, sym("id2"))] }, m2, s.top);
-  const program = ok(`
-#acc damage : e @sum
-hit X A / damage X (@sum A)
-`);
-  const handler = accHandler(compileAcc(program), new Map(), new Map());
-  for (let guard = 0; guard < 50; guard++) {
-    const U = unresolvedMoments(s);
-    if (U.length === 0) break;
-    const F = frontier(s, U);
-    settleMoments(s, [handler], F);
-    markResolved(s, F);
-  }
-  const dmg = s.tuples
-    .filter((t) => rt(s, t.atom.terms[0]!) === "damage")
-    .map((t) => `${ra(s, t.atom)} @${rt(s, t.l)}`)
-    .sort();
-  // `top` settles last, like any moment: the state the facts reach.
-  assert.deepEqual(dmg, ["damage me 3 @m1", "damage me 4 @m2", "damage me 7 @j", "damage me 7 @top"]);
-  console.log("PASS: store-level handler writes rows at each input moment, their join, and top");
+  const { store, accAt, m1, m2, j } = hitMoments();
+  const damage = (moment: Term) => accAt!(tokenOf(store, moment))!.get("damage")!
+    .map(r => r.terms.map(t => rt(store, t)).join(" "));
+  assert.deepEqual(damage(store.bot), []);
+  assert.deepEqual(damage(m1), ["me 3"]);
+  assert.deepEqual(damage(m2), ["me 4"]);
+  assert.deepEqual(damage(j), ["me 7"]);
+  assert.deepEqual(damage(store.top), ["me 7"]);
+  assert.deepEqual(withHead(store, "damage"), ["damage me 7"]);
+  assert.deepEqual(withHead(store, "total"), ["total 7"]);
+  console.log("PASS: acc snapshots at the inputs, their join, and top");
 }
 
 // ===== 14) Acc relations inside `!(...)` =====================================
@@ -638,45 +622,6 @@ after, n N, +later N
   const askA = store.tuples.find((t) => rt(store, t.atom.terms[0]!) === "_choose")!;
   assert.notEqual(tokenOf(store, took.l), tokenOf(store, askA.l), "took must start after A's ask moment");
   console.log("PASS: acc at a choice's moment is a snapshot; a chained choice after `^` sees it");
-}
-
-// ===== 16) Moment walk frontier ==============================================
-// (Moved from v2_reactive_aggregate.test.ts with `#reactive`; the walk itself
-// stays — acc settling, choices and exception checks run on it.)
-{
-  const s = createStore();
-  const a = intern(s, sym("a")), b = intern(s, sym("b")), j = intern(s, sym("j"));
-  addOrder(s, a, j);
-  addOrder(s, b, j);
-  const step = (): string[] => {
-    const F = frontier(s, unresolvedMoments(s));
-    markResolved(s, F);
-    return F.map((tok) => rt(s, s.momentTerms.get(tok)!)).sort();
-  };
-  assert.deepEqual(step(), ["bot"]);
-  assert.deepEqual(step(), ["a", "b"]);
-  assert.deepEqual(step(), ["j"]);
-  assert.deepEqual(step(), ["top"]);
-  assert.deepEqual(step(), []);
-  console.log("PASS: frontier walks a diamond bot → {a, b} → j → top");
-}
-{
-  // `x < y < x`: the edge test excludes both forever; the strict-order
-  // fallback resolves the cycle as a unit.
-  const s = createStore();
-  const x = intern(s, sym("x")), y = intern(s, sym("y")), z = intern(s, sym("z"));
-  addOrder(s, x, y);
-  addOrder(s, y, x);
-  addOrder(s, y, z);
-  const step = (): string[] => {
-    const F = frontier(s, unresolvedMoments(s));
-    markResolved(s, F);
-    return F.map((tok) => rt(s, s.momentTerms.get(tok)!)).sort();
-  };
-  assert.deepEqual(step(), ["bot"]);
-  assert.deepEqual(step(), ["x", "y"]);
-  assert.deepEqual(step(), ["z"]);
-  console.log("PASS: frontier falls back to strict minimality on an order cycle");
 }
 
 // ===== 17) A rule-initial read samples at bot =================================
@@ -891,18 +836,8 @@ check, pairs N, ^closure-pairs N
 
 // ===== 21) Demand-driven evaluation ==========================================
 // `runFixpoint` computes a relation's rows only at moments something reads
-// it (`accMode: "demand"`, the default), together with the relations its
-// acc rules read; "eager" computes every relation at every settled moment.
-// Ordinary tuples are the same either way.
+// it, together with the relations its acc rules read.
 {
-  const ordinary = (s: Store): string[] =>
-    s.tuples
-      .filter((t) => {
-        const h = rt(s, t.atom.terms[0]!);
-        return !s.accRelations.has(h) && h !== "_acc-at";
-      })
-      .map((t) => ra(s, t.atom))
-      .sort();
   const rowMoments = (s: Store, rel: string): number[] =>
     [...new Set(s.tuples.filter((t) => rt(s, t.atom.terms[0]!) === rel).map((t) => tokenOf(s, t.l)))];
   const src = `
@@ -922,11 +857,8 @@ b, not has z, ^no-z ok
 c, n N, ^total N
 c, big B, ^bigs B
 `;
-  const dem = runFixpoint(ok(src), 200, 5000, { accMode: "demand" });
-  const eag = runFixpoint(ok(src), 200, 5000, { accMode: "eager" });
+  const dem = runFixpoint(ok(src), 200, 5000);
   assert.equal(dem.status.kind, "done");
-  assert.equal(eag.status.kind, "done");
-  assert.deepEqual(ordinary(dem.store), ordinary(eag.store), "ordinary tuples are the same in both modes");
   assert.deepEqual(withHead(dem.store, "total"), ["total (s (s z))"]);
   assert.deepEqual(withHead(dem.store, "no-z"), ["no-z ok"]);
   // Demand: a relation's rows only where it is read — `has` (via `not`) at
@@ -942,30 +874,20 @@ c, big B, ^bigs B
   assert.deepEqual([...dem.store.accComputed.keys()].sort(), read);
   assert.deepEqual([...dem.store.accComputed.get(bStart)!].sort(), ["has"]);
   assert.deepEqual([...dem.store.accComputed.get(cStart)!].sort(), ["big", "has", "n"]);
-  assert.deepEqual(withHead(dem.store, "bigs"), withHead(eag.store, "bigs"));
-  // `accAt` (inspection) computes every relation at a settled moment from
-  // its watermark, writing nothing: eager's rows there.
+  assert.deepEqual(withHead(dem.store, "bigs"), ["bigs (s (s z))"]);
+  // Inspection computes every relation from the moment's watermark.
   const size = dem.store.tuples.length;
   const atB = dem.accAt!(bStart)!;
   assert.equal(dem.store.tuples.length, size, "accAt writes nothing");
-  const eagB = tokenOf(eag.store, eag.store.tuples.find((t) => rt(eag.store, t.atom.terms[0]!) === "b")!.l);
-  for (const rel of ["n", "has", "big"]) {
-    const mine = atB.get(rel)!.map((r) => r.terms.map((t) => rt(dem.store, t)).join(" ")).sort();
-    const theirs = eag.store.tuples
-      .filter((t) => rt(eag.store, t.atom.terms[0]!) === rel && tokenOf(eag.store, t.l) === eagB)
-      .map((t) => t.atom.terms.slice(1, -1).map((x) => rt(eag.store, x)).join(" ")).sort();
-    assert.deepEqual(mine, theirs, `accAt ${rel}`);
-  }
-  // `top` never settles; accAt reads it as the end of the run, over the
-  // whole store.
+  const rows = (rel: string) => atB.get(rel)!.map(r => r.terms.map(t => rt(dem.store, t)).join(" "));
+  assert.deepEqual(rows("n"), ["(s z)"]);
+  assert.deepEqual(rows("has"), ["x"]);
+  assert.deepEqual(rows("big"), ["(s z)"]);
+  // accAt reads `top` as the end of the run, over the whole store.
   assert.notEqual(dem.accAt!(dem.store.topTok), undefined, "top: the end of the run");
   assert.equal(dem.store.tuples.length, size, "accAt at top writes nothing");
   assert.ok(dem.store.accComputed.size < dem.store.settled.size, "unread moments are not computed");
-  // Eager: rows at every settled moment, as before.
-  assert.equal(eag.store.accComputed.size, eag.store.settled.size);
-  assert.ok(rowMoments(eag.store, "n").length > 1);
-  assert.equal(rowMoments(eag.store, "_acc-at").length, eag.store.settled.size);
-  console.log("PASS: demand computes each relation only where read (with what it reads); eager everywhere; accAt inspects");
+  console.log("PASS: demand computes each relation only where read (with what it reads); accAt inspects");
 }
 {
   // Late demand is served from the moment's watermark. The continuation
@@ -981,33 +903,23 @@ is _ V / chosen V
 go, ?[rng] X, !(opt X), is X V, not chosen V, ^unseen V
 go, ?[rng] X, !(opt X), is X V, chosen V, ^seen V
 `;
-  for (const accMode of ["demand", "eager"] as const) {
-    const program = ok(src);
-    const { store, status } = runFixpoint(program, 200, 5000, { accMode, random: () => 0 });
-    assert.equal(status.kind, "done");
-    assert.deepEqual(withHead(store, "unseen"), ["unseen a"], accMode);
-    assert.deepEqual(withHead(store, "seen"), [], accMode);
-    const isIdx = store.tuples.findIndex((t) => rt(store, t.atom.terms[0]!) === "is");
-    const ask = store.tuples[isIdx]!.l;
-    const askTok = tokenOf(store, ask);
-    assert.ok(store.settled.has(askTok) && store.accComputed.has(askTok));
-    assert.ok(store.accWatermark.get(askTok)! <= isIdx, "the `is` row came after the ask moment's snapshot");
-    // Demand computed the ask moment late (after the `is` row); eager at
-    // its settle.
-    const markerIdx = store.tuples.findIndex((t) =>
-      rt(store, t.atom.terms[0]!) === "_acc-at" && tokenOf(store, t.l) === askTok);
-    assert.ok(accMode === "demand" ? markerIdx > isIdx : markerIdx < isIdx, `${accMode}: marker at ${markerIdx}, is at ${isIdx}`);
-    // The rows at the ask moment are the snapshot; the whole store would
-    // count the choice.
-    assert.deepEqual(
-      store.tuples.filter((t) => rt(store, t.atom.terms[0]!) === "chosen" && tokenOf(store, t.l) === askTok),
-      [],
-    );
-    const full = computeAccAt(store, compileAcc(program), ask, new Map(), new Map());
-    assert.deepEqual(full.get("chosen")!.map((r) => r.terms.map((t) => rt(store, t)).join(" ")), ["a"]);
-    const snap = computeAccAt(store, compileAcc(program), ask, new Map(), new Map(), store.accWatermark.get(askTok));
-    assert.deepEqual(snap.get("chosen"), []);
-  }
+  const program = ok(src);
+  const { store, status, accAt } = runFixpoint(program, 200, 5000, { random: () => 0 });
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "unseen"), ["unseen a"]);
+  assert.deepEqual(withHead(store, "seen"), []);
+  const isIdx = store.tuples.findIndex((t) => rt(store, t.atom.terms[0]!) === "is");
+  const ask = store.tuples[isIdx]!.l;
+  const askTok = tokenOf(store, ask);
+  assert.ok(store.settled.has(askTok) && store.accComputed.has(askTok));
+  assert.ok(store.accWatermark.get(askTok)! <= isIdx, "the `is` row came after the ask moment's snapshot");
+  // The ask moment was read only after the `is` row was added.
+  const markerIdx = store.tuples.findIndex((t) =>
+    rt(store, t.atom.terms[0]!) === "_acc-at" && tokenOf(store, t.l) === askTok);
+  assert.ok(markerIdx > isIdx, `marker at ${markerIdx}, is at ${isIdx}`);
+  assert.deepEqual(withHead(store, "chosen"), []);
+  assert.deepEqual(accAt!(askTok)!.get("chosen"), []);
+  assert.deepEqual(accAt!(store.topTok)!.get("chosen")!.map(r => rt(store, r.terms[0]!)), ["a"]);
   console.log("PASS: a late read at a settled moment sees its snapshot, not later tuples");
 }
 {
@@ -1023,13 +935,11 @@ a, +move you there
 pick, ?C, !(at C here)
 pick, ?L, !(not at me L, at _ L)
 `;
-  for (const accMode of ["demand", "eager"] as const) {
-    const { store, status } = runFixpoint(ok(src), 200, 5000, { accMode });
-    assert.equal(status.kind, "active-choices");
-    if (status.kind !== "active-choices") throw new Error("unreachable");
-    const opts = status.components.map((c) => c.options.map((o) => o.map((t) => rt(store, t)).join(" ")).sort()).sort();
-    assert.deepEqual(opts, [["me"], ["there"]], accMode);
-  }
+  const { store, status } = runFixpoint(ok(src), 200, 5000);
+  assert.equal(status.kind, "active-choices");
+  if (status.kind !== "active-choices") throw new Error("unreachable");
+  const opts = status.components.map((c) => c.options.map((o) => o.map((t) => rt(store, t)).join(" ")).sort()).sort();
+  assert.deepEqual(opts, [["me"], ["there"]]);
   console.log("PASS: acc reads inside !(...) (positive and not) are demanded at the component moment");
 }
 
@@ -1065,15 +975,13 @@ person P, held P I, weight I W / load P W
 go2, person P, load P N, +report P N
 go2, person P, not held P sword, +unarmed P
 `;
-  for (const accMode of ["demand", "eager"] as const) {
-    const on = runFixpoint(ok(src), 2000, 100000, { accMode });
-    const off = runFixpoint(ok(src), 2000, 100000, { accMode, argIndex: false });
-    assert.deepEqual(tuples(on.store).sort(), tuples(off.store).sort(), `${accMode}: same tuples`);
-    assert.deepEqual(withHead(on.store, "report"), ["report ann 22", "report bob 15"], `${accMode}: report`);
-    assert.deepEqual(withHead(on.store, "unarmed"), ["unarmed bob"], `${accMode}: unarmed`);
-    assert(on.store.argIndex.get("weight")?.has("1"), `${accMode}: weight indexed on its first arg`);
-    assert.equal(off.store.argIndex.size, 0, `${accMode}: no indexes when off`);
-  }
+  const on = runFixpoint(ok(src), 2000, 100000);
+  const off = runFixpoint(ok(src), 2000, 100000, { argIndex: false });
+  assert.deepEqual(tuples(on.store).sort(), tuples(off.store).sort(), "same tuples");
+  assert.deepEqual(withHead(on.store, "report"), ["report ann 22", "report bob 15"], "report");
+  assert.deepEqual(withHead(on.store, "unarmed"), ["unarmed bob"], "unarmed");
+  assert(on.store.argIndex.get("weight")?.has("1"), "weight indexed on its first arg");
+  assert.equal(off.store.argIndex.size, 0, "no indexes when off");
   console.log("PASS: argument indexes leave results unchanged");
 }
 
@@ -1090,26 +998,24 @@ go, +item b
 item I / n 1
 go2, n N, +total N
 `;
-  for (const accMode of ["demand", "eager"] as const) {
-    const t0 = performance.now();
-    const on = runFixpoint(ok(src), 2000, 100000, { accMode, profile: true });
-    const wall = performance.now() - t0;
-    const off = runFixpoint(ok(src), 2000, 100000, { accMode });
-    assert.deepEqual(tuples(on.store).sort(), tuples(off.store).sort(), `${accMode}: same tuples`);
-    assert.equal(off.store.stats.cost, undefined, `${accMode}: no profile when off`);
-    const cost = on.store.stats.cost!;
-    assert.equal(cost.cur, undefined, `${accMode}: every frame exited`);
-    const e = (key: string) => cost.entries.get(key);
-    assert.equal(e("rule:3")?.added, 1, `${accMode}: line 3 adds its row`);
-    assert.equal(e("rule:4")?.added, 1, `${accMode}: line 4 adds its row`);
-    assert(e("acc:6")!.completions >= 2, `${accMode}: the acc rule fires once per item`);
-    assert(e("rule:7")!.completions >= 1, `${accMode}: the total rule fires`);
-    assert(e("engine:acc fold {n}") !== undefined, `${accMode}: acc fold frame`);
-    assert.equal(e("engine:engine (rest)")?.calls, 1, `${accMode}: one outer frame`);
-    const self = [...cost.entries.values()].reduce((a, x) => a + x.selfMs, 0);
-    assert(self <= wall + 1e-6, `${accMode}: self times sum within the run`);
-    assert.deepEqual(withHead(on.store, "total"), ["total 2"], `${accMode}: total`);
-  }
+  const t0 = performance.now();
+  const on = runFixpoint(ok(src), 2000, 100000, { profile: true });
+  const wall = performance.now() - t0;
+  const off = runFixpoint(ok(src), 2000, 100000);
+  assert.deepEqual(tuples(on.store).sort(), tuples(off.store).sort(), "same tuples");
+  assert.equal(off.store.stats.cost, undefined, "no profile when off");
+  const cost = on.store.stats.cost!;
+  assert.equal(cost.cur, undefined, "every frame exited");
+  const e = (key: string) => cost.entries.get(key);
+  assert.equal(e("rule:3")?.added, 1, "line 3 adds its row");
+  assert.equal(e("rule:4")?.added, 1, "line 4 adds its row");
+  assert(e("acc:6")!.completions >= 2, "the acc rule fires once per item");
+  assert(e("rule:7")!.completions >= 1, "the total rule fires");
+  assert(e("engine:acc fold {n}") !== undefined, "acc fold frame");
+  assert.equal(e("engine:engine (rest)")?.calls, 1, "one outer frame");
+  const self = [...cost.entries.values()].reduce((a, x) => a + x.selfMs, 0);
+  assert(self <= wall + 1e-6, "self times sum within the run");
+  assert.deepEqual(withHead(on.store, "total"), ["total 2"], "total");
   console.log("PASS: cost profile attributes time to source rules");
 }
 

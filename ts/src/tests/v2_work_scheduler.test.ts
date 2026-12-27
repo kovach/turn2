@@ -11,11 +11,9 @@ function program(src: string) {
   if ("message" in p) throw new Error(p.message);
   return p;
 }
-function run(src: string, choices: ChoiceInput[] = [], scheduler: "work" | "walk" = "work") {
-  return runFixpoint(program(src), 500, 5000, { freeLattice: true, scheduler, choices });
+function run(src: string, choices: ChoiceInput[] = []) {
+  return runFixpoint(program(src), 500, 5000, { choices });
 }
-assert.throws(() => runFixpoint(program("+x"), 500, 5000, {scheduler: "work"}), /free-lattice/);
-assert.throws(() => runFixpoint(program("+x"), 500, 5000, {scheduler: "work", freeLattice: true, accMode: "eager"}), /demand/);
 
 const siblings = `~phase
 phase, +item a
@@ -28,27 +26,33 @@ for (const rule of ["item A, item B, +pair A B", "item A, item B, missing, +pair
   const src = seen + siblings + rule + "\n";
   const { store: s, status, accAt } = run(src);
   assert.equal(status.kind, "done");
-  assert.equal(s.work?.rounds, 0);
+  assert.equal(s.work.rounds, 0);
   assert.equal(s.orderFwd.size, 0);
   assert.equal(s.accComputed.size, 0);
   assert.equal(accAt!(s.topTok)!.get("seen")!.length, 2);
   assert.equal(s.orderFwd.size, 0);
-  const walk = run(src, [], "walk");
-  // All these moments are inert. Read-only inspection agrees with the
-  // materialized walk, including the moment of each individual item.
-  for (const tok of s.momentTerms.keys()) {
-    assert.deepEqual(accAt!(tok), walk.accAt!(tok));
-    assert.deepEqual(accSnapshot(s, tok, accAt), accSnapshot(walk.store, tok, walk.accAt));
+  // Inert moments are inspectable without scheduling any work. Each
+  // sibling sees only itself; the display builds its order graph lazily.
+  for (const i of s.byHead.get("item")!) {
+    const item = s.tuples[i]!;
+    const tok = tokenOf(s, item.l);
+    const value = renderTerm(s, item.atom.terms[1]!);
+    assert.deepEqual(accAt!(tok)!.get("seen")!.map(r => renderTerm(s, r.terms[0]!)), [value]);
+    const snapshot = accSnapshot(s, tok, accAt).relations[0]!;
+    assert.equal(snapshot.source, "inspect");
+    assert.deepEqual(snapshot.rows.map(r => r.label), [`seen ${value}`]);
+    assert(s.orderBwd.has(tok));
   }
-  assert.deepEqual(s.orderFwd, walk.store.orderFwd);
-  assert.deepEqual(s.orderBwd, walk.store.orderBwd);
-  assert.deepEqual(layoutTimeline(s, DEFAULT_OPTS, t => t.length), layoutTimeline(walk.store, DEFAULT_OPTS, t => t.length));
-  assert.equal(s.work?.rounds, 0);
+  assert(s.orderFwd.size > 0);
+  const layout = layoutTimeline(s, DEFAULT_OPTS, t => t.length);
+  assert.deepEqual(layout.facts.map(f => f.label).filter(label => label.startsWith("item ")).sort(), ["item a", "item b"]);
+  assert.equal(s.accComputed.size, 0);
+  assert.equal(s.work.rounds, 0);
 }
 const joined = run(seen + siblings + `item a, item b, seen X, +both X
 item b, item a, seen X, +again X
 `);
-assert.equal(joined.store.work?.rounds, 1);
+assert.equal(joined.store.work.rounds, 1);
 assert.equal(joined.store.byHead.get("both")?.length, 2);
 assert.equal(joined.store.byHead.get("again")?.length, 2);
 
@@ -68,8 +72,8 @@ assert.equal(blocked.accAt!(blocked.store.topTok), undefined);
 assert.equal(blocked.store.byHead.get("outside")?.length, 1);
 assert(!blocked.store.byHead.has("future"));
 const wide = run(seen + "~phase\n" + Array.from({length: 50}, (_, i) => `phase, +probe x${i}`).join("\n") + "\nprobe X, seen X, +never\n");
-assert.equal(wide.store.work?.maxWidth, 50);
-assert.equal(wide.store.work?.comparisons, 0);
+assert.equal(wide.store.work.maxWidth, 50);
+assert.equal(wide.store.work.comparisons, 0);
 assert.equal(wide.status.kind, "done");
 
 // A child answer introduces another decision before the parent's deadline.
@@ -95,8 +99,8 @@ const late = `#acc answered : item
 is _ V / answered V
 +opt a, ?[rng] X, !opt X, is X V, not answered V, +before V, answered V, +after V
 `;
-for (const scheduler of ["walk", "work"] as const) {
-  const { store, status } = run(late, [], scheduler);
+{
+  const { store, status } = run(late);
   assert.equal(status.kind, "done");
   assert.equal(store.byHead.get("before")?.length, 1);
   assert.equal(store.byHead.get("after")?.length, 1);
@@ -135,8 +139,8 @@ deepest, exists a, +option a
 turn, +p b, exists b, +option b
 turn, ?[rng](^select X : option X)
 `;
-for (const mode of ["walk", "work"] as const) {
-  const {store, rngCommits} = run(roll, [], mode);
+{
+  const {store, rngCommits} = run(roll);
   assert.equal(renderTerm(store, rngCommits[0]!.value), "b");
 }
 console.log("PASS: work frontier, deferred display, snapshots, nested decisions, RNG and replay");

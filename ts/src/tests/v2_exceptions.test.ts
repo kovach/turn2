@@ -801,9 +801,9 @@ ctx, ~mid
 
 // Later evidence cannot intercept a proposal, even if it depends on that
 // proposal's default. Identical overlapping proposals have independent IDs.
-for (const lattice of [false, true]) {
+{
   const check = (src: string) => {
-    const { store, status } = runFixpoint(ok(src), 400, 5000, { lattice });
+    const { store, status } = runFixpoint(ok(src), 400, 5000);
     assert.equal(status.kind, "done");
     return listTuples(store);
   };
