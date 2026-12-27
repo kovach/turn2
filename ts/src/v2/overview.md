@@ -153,6 +153,10 @@ Built-in relations every program gets without a declaration. Today: the numeric 
 - `builtinJsRels` — a fresh `Map<string, JsRelDef[]>` of the seeded clauses per parse (user clauses are pushed into these arrays, so they must not be shared)
 - `isBuiltinRel` — membership test used by the parser's reserved-name checks
 
+# free-lattice.ts
+
+`StoreOptions.freeLattice` — opt-in symbolic alternative (`--free-lattice`, editor `?free-lattice`, `runFixpoint(..., { freeLattice: true })`; takes precedence over `lattice`). See `discussions/implicit-moments.md` and `free-lattice.ts`. `AssertLt.freshUpper` carries the full window for each insertion. The free order is computed on an immutable DAG: each fresh `x = L ∨ (u ∧ R)` has its own generator u, with older-term shortcuts; joins and meets use Whitman comparisons and share IDs by semantic equality. A 32-bit evaluation signature only filters candidates. `leastUpperBound` folds symbolic joins for contributions and groups. The existing moment walk and timeline operate on a projection: primitive moments, insertion bounds, tuple endpoints and demanded reads are activated, but mere matching, snapshot inspection and aggregate provenance do not schedule intermediate expressions. This is not yet a job-only scheduler. Projected graph edges are not used to decide order. `v2_free_lattice.test.ts` checks both the oracle and projection against independent finite saturation.
+
 # store.ts
 
 The v2 store: interval-bearing hashconsed tuples, head indexing, and the moment-order (partial-order) relation. It provides tuple insertion with dedup/gas/semi-naive bookkeeping, order-edge assertion (two strategies, lazy "old" vs "eager" forward-closure), reachability/comparability queries over moments, interval overlap/containment tests, and least-upper-bound (join) computation.

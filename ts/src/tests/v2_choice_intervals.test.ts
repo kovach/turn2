@@ -7,10 +7,10 @@ import { lessThan, tokenOf } from "../v2/store.js";
 import { choiceInputs } from "../v2/scenario.js";
 
 const example = readFileSync(new URL("../../data/v2/choice-intervals.t", import.meta.url), "utf8");
-function run(src: string, choices: ChoiceInput[] = [], lattice = false) {
+function run(src: string, choices: ChoiceInput[] = [], lattice: boolean | "free" = false) {
   const p = parse(src);
   if ("message" in p) throw new Error(`line ${p.line}: ${p.message}`);
-  return runFixpoint(p, 500, 5000, { choices, lattice, random: () => 0 });
+  return runFixpoint(p, 500, 5000, { choices, lattice: lattice === true, freeLattice: lattice === "free", random: () => 0 });
 }
 function rows({ store }: FixpointResult, head: string) {
   return (store.byHead.get(head) ?? []).map(i => store.tuples[i]!);
@@ -27,7 +27,7 @@ function answer({ store, status }: FixpointResult, want: string) {
   if (typeof inputs === "string") throw new Error(inputs);
   return inputs;
 }
-for (const lattice of [false, true]) {
+for (const lattice of [false, true, "free"] as const) {
   const child = run(example, [], lattice);
   assert.deepEqual(menu(child), ["coast", "inland"]);
   const a = rows(child, "source")[0]!, b = rows(child, "destination")[0]!, t = rows(child, "pick-terrain")[0]!;

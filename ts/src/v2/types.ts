@@ -236,6 +236,9 @@ export type RuleAtom =
   // Both ground.
   | {
       tag: "AssertLt";
+      // When b is fresh, its full window is (a, freshUpper). A final
+      // closing edge has no insertion of its own.
+      freshUpper?: Term;
       a: Term;
       b: Term;
       span: Span;

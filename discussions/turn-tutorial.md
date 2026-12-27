@@ -220,6 +220,11 @@ web URL), facts matched together always overlap — the window starts at the
 join of their starts — so `pin A, pin B, +pair A B` gives the full cross
 product. Episodes still need their order to be known.
 
+The alternative `--free-lattice` (editor: `?free-lattice`) also uses joins
+and meets, but computes them symbolically. In particular a contribution
+from `p, q` is timestamped at the join of their starts even if no ordinary
+rule has matched them together. That can change which `@last` values survive.
+
 ## Aggregates and negation
 
 Aggregation is `#acc` (below); there is no other. Negation is `not`, which

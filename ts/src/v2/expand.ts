@@ -1406,7 +1406,7 @@ function decomposeEmit(
       const momL = freshMomTemplate(state, k, "l");
       state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
       state.out.push({ tag: "Equal", lhs: rVar, rhs: SYM_TOP, span: a.span });
-      state.out.push({ tag: "AssertLt", a: XL, b: lVar, span: a.span });
+      state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
       state.out.push({ tag: "AssertLt", a: lVar, b: XR, span: a.span });
       emitL = lVar;
       emitR = SYM_TOP;
@@ -1417,8 +1417,8 @@ function decomposeEmit(
       const momR = freshMomTemplate(state, k, "r");
       state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
       state.out.push({ tag: "Equal", lhs: rVar, rhs: momR, span: a.span });
-      state.out.push({ tag: "AssertLt", a: XL, b: lVar, span: a.span });
-      state.out.push({ tag: "AssertLt", a: lVar, b: rVar, span: a.span });
+      state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
+      state.out.push({ tag: "AssertLt", a: lVar, b: rVar, freshUpper: XR, span: a.span });
       state.out.push({ tag: "AssertLt", a: rVar, b: XR, span: a.span });
       emitL = lVar;
       emitR = rVar;
@@ -1435,7 +1435,7 @@ function decomposeEmit(
         const momL = freshMomTemplate(state, k, "l");
         state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
         state.out.push({ tag: "Equal", lhs: rVar, rhs: XR, span: a.span });
-        state.out.push({ tag: "AssertLt", a: XL, b: lVar, span: a.span });
+        state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
         state.out.push({ tag: "AssertLt", a: lVar, b: XR, span: a.span });
         emitL = lVar;
         emitR = XR;

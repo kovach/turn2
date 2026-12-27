@@ -60,6 +60,9 @@ function rewriteAtom(a: RuleAtom, live: Set<string>, essential: Set<string>): Ru
       return { ...a, lhs: rw(a.lhs), rhs: mapExpr(a.rhs, rw) };
     case "Le":
     case "AssertLt":
+      if (a.tag === "AssertLt" && a.freshUpper) {
+        return { ...a, a: rw(a.a), b: rw(a.b), freshUpper: rw(a.freshUpper) };
+      }
       return { ...a, a: rw(a.a), b: rw(a.b) };
     case "JsIterate":
       return { ...a, args: a.args.map(rw) };
@@ -89,6 +92,7 @@ function addUses(a: RuleAtom, live: Set<string>): void {
     case "Le":
     case "AssertLt":
       collectVars(a.a, live); collectVars(a.b, live);
+      if (a.tag === "AssertLt" && a.freshUpper) collectVars(a.freshUpper, live);
       break;
     case "JsIterate":
       for (const t of a.args) collectVars(t, live);

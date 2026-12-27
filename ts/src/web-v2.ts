@@ -873,9 +873,10 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
     } else {
       const params = new URLSearchParams(location.search);
       const lattice = params.has("lattice");
+      const freeLattice = params.has("free-lattice");
       // Eager mode computes every #acc relation at every settled moment.
       const accMode = params.get("acc") === "eager" ? "eager" : "demand";
-      result = runFixpoint(parsed, gas, tupleGas, { lattice, accMode, choices: groups.flat() });
+      result = runFixpoint(parsed, gas, tupleGas, { lattice, freeLattice, accMode, choices: groups.flat() });
       // These rolls are already in the store; no second run needed.
       const rolls = result.rngCommits;
       if (rolls.length) {

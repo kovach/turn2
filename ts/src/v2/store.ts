@@ -9,6 +9,7 @@
 // `const` so V8 can dead-code-eliminate the unused branch.
 export const ORDER_STRATEGY: "old" | "eager" = "old";
 
+import { FreeLattice } from "./free-lattice.js";
 import type { Atom, Span, Term } from "./term.js";
 import type { Tuple } from "./types.js";
 import {
@@ -27,6 +28,7 @@ export interface Store {
   // moments fail relationally (the original semantics). On: they build a
   // `(*max ...)` / `(*min ...)` lattice-node moment instead.
   lattice: boolean;
+  free: FreeLattice | undefined;
   // Lattice-node moments by token: the node's kind and its element tokens
   // (an antichain, sorted by token). Empty unless `lattice`.
   latticeNodes: Map<number, LatticeNode>;
@@ -185,6 +187,7 @@ export interface LatticeNode {
 export interface StoreOptions {
   // Moment-lattice semantics for `max` / `min` (see `latticeMax`).
   lattice?: boolean;
+  freeLattice?: boolean;
   // Index stored tuples by bound argument positions (default on).
   argIndex?: boolean;
 }
@@ -208,7 +211,7 @@ export class GasError extends Error {
 }
 
 export function createStore(opts: StoreOptions = {}): Store {
-  if (opts.lattice && ORDER_STRATEGY !== "old") {
+  if ((opts.lattice || opts.freeLattice) && ORDER_STRATEGY !== "old") {
     throw new Error("v2: lattice mode requires ORDER_STRATEGY 'old'");
   }
   const hash = createHashcons();
@@ -219,7 +222,8 @@ export function createStore(opts: StoreOptions = {}): Store {
   const momentTerms = new Map<number, Term>([[botTok, bot], [topTok, top]]);
   return {
     hash,
-    lattice: opts.lattice ?? false,
+    lattice: !!(opts.lattice || opts.freeLattice),
+    free: opts.freeLattice ? new FreeLattice(botTok, topTok) : undefined,
     latticeNodes: new Map(),
     lePos: new Map(),
     leNeg: new Map(),
@@ -290,6 +294,10 @@ export function addTuple(
   const atomTok = tokenOfId(atomRef, store.hash);
   const lTok = tokenOf(store, l);
   const rTok = tokenOf(store, r);
+  if (store.free) {
+    activateFreeMoment(store, lTok);
+    activateFreeMoment(store, rTok);
+  }
   if (!store.momentTerms.has(lTok)) { store.momentTerms.set(lTok, l); store.momentSeq.set(lTok, store.momentSeq.size); }
   if (!store.momentTerms.has(rTok)) { store.momentTerms.set(rTok, r); store.momentSeq.set(rTok, store.momentSeq.size); }
   const key = `${atomTok},${lTok},${rTok}`;
@@ -354,6 +362,46 @@ export function addTuple(
 // `max(a, b)` to `b` when `a ≤ b` deterministic, and lets a lattice node be
 // wired to its covers once, at creation. Not enforced here.
 export function addOrder(store: Store, lt: Term, gt: Term): void {
+  if (store.free) throw new Error("free moments require a complete insertion window");
+  recordEdge(store, lt, gt);
+}
+
+// The graph in free mode is only a projection for the walk and timeline.
+// A primitive's comparisons to all older terms factor through its bounds.
+export function insertFreeMoment(store: Store, term: Term, l: Term, r: Term): void {
+  const tok = tokenOf(store, term), lo = tokenOf(store, l), hi = tokenOf(store, r);
+  store.free!.fresh(tok, lo, hi);
+  if (store.momentTerms.has(tok)) return;
+  activateFreeMoment(store, lo);
+  activateFreeMoment(store, hi);
+  recordEdge(store, l, term);
+  recordEdge(store, term, r);
+}
+
+// A compound used only for matching or aggregate provenance stays implicit.
+// When needed, link it to the closest already visible predecessors/successors.
+function activateFreeMoment(store: Store, tok: number): void {
+  if (store.momentTerms.has(tok)) return;
+  const free = store.free!;
+  const term = free.terms.get(tok);
+  if (!term) throw new Error(`unregistered free moment ${tok}`);
+  const below = new Set<number>(), above = new Set<number>();
+  for (const t of store.momentTerms.keys()) {
+    if (t === store.botTok || t === store.topTok) continue;
+    if (free.le(t, tok)) below.add(t);
+    else if (free.le(tok, t)) above.add(t);
+  }
+  store.momentTerms.set(tok, term);
+  store.momentSeq.set(tok, store.momentSeq.size);
+  for (const t of below) {
+    if (![...(store.orderFwd.get(t) ?? [])].some(s => below.has(s))) recordEdge(store, momentTermOf(store, t), term);
+  }
+  for (const t of above) {
+    if (![...(store.orderBwd.get(t) ?? [])].some(s => above.has(s))) recordEdge(store, term, momentTermOf(store, t));
+  }
+}
+
+function recordEdge(store: Store, lt: Term, gt: Term): void {
   const ltTok = tokenOf(store, lt);
   const gtTok = tokenOf(store, gt);
   if (!store.momentTerms.has(ltTok)) { store.momentTerms.set(ltTok, lt); store.momentSeq.set(ltTok, store.momentSeq.size); }
@@ -452,7 +500,7 @@ export interface MomentCone {
 }
 
 export function momentCone(store: Store, m: Term): MomentCone | undefined {
-  if (ORDER_STRATEGY !== "old") return undefined;
+  if (store.free || ORDER_STRATEGY !== "old") return undefined;
   const tok = tokenOf(store, m);
   const walk = (adj: Map<number, Set<number>>, from: number): Set<number> => {
     const seen = new Set<number>([from]);
@@ -519,6 +567,7 @@ export function lessThan(store: Store, a: Term, b: Term): boolean {
 
 function lessThanTok(store: Store, aTok: number, bTok: number): boolean {
   if (aTok === bTok) return false;
+  if (store.free) return store.free.le(aTok, bTok); // distinct canonical tokens
   if (store.lattice) return latticeLe(store, aTok, bTok) && !latticeLe(store, bTok, aTok);
   if (aTok === store.topTok) return false;
   if (bTok === store.botTok) return false;
@@ -615,6 +664,7 @@ export function intervalContains(
 // otherwise the moment is pending until the acc handler computes it (at
 // settle, or later from the watermark).
 export function demandAcc(store: Store, tok: number, relation: string): void {
+  if (store.free) activateFreeMoment(store, tok);
   let d = store.accDemand.get(tok);
   if (d === undefined) { d = new Set(); store.accDemand.set(tok, d); }
   if (d.has(relation)) return;
@@ -717,6 +767,7 @@ export function groundStored(store: Store, t: Term): boolean {
 // if any intermediate step has no unique minimum (≥2 incomparable minimal
 // upper bounds). See plans/v2-moment-lub.md.
 export function leastUpperBound(store: Store, moments: Term[]): Term | null {
+  if (store.free) return moments.reduce((a, b) => latticeMax(store, a, b), store.bot);
   if (moments.length === 0) return store.bot;
   let acc = moments[0]!;
   for (let i = 1; i < moments.length; i++) {
@@ -827,6 +878,16 @@ function momentTermOf(store: Store, tok: number): Term {
 }
 
 function latticeOp(store: Store, kind: LatticeNode["kind"], a: Term, b: Term): Term {
+  if (store.free) {
+    const x = tokenOf(store, a), y = tokenOf(store, b);
+    const t = store.free.combine(kind, x, y, () => {
+      const term = intern(store, { tag: "Id", atom: { terms: [LATTICE_HEAD[kind], a, b] } });
+      const tok = tokenOf(store, term);
+      store.free!.terms.set(tok, term);
+      return tok;
+    });
+    return store.free.terms.get(t) ?? momentTermOf(store, t);
+  }
   const unit = kind === "max" ? store.botTok : store.topTok;
   const absorb = kind === "max" ? store.topTok : store.botTok;
   const toks = new Set<number>();

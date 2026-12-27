@@ -18,6 +18,7 @@ import type { Expr, JsDef, Rule, RuleAtom } from "./types.js";
 import { isTermExpr } from "./types.js";
 import {
   addOrder,
+  insertFreeMoment,
   addTuple,
   candidatesByHead,
   argIndexFor,
@@ -616,7 +617,15 @@ function evalAssertLt(
   const aTok = tokenOf(ctx.store, aT);
   const bTok = tokenOf(ctx.store, bT);
   if (aTok === ctx.store.topTok || bTok === ctx.store.botTok) return;
-  addOrder(ctx.store, aT, bT);
+  if (ctx.store.free) {
+    // The upper edge is already implied by the clamp. A repeated firing
+    // reuses the same generator; no operation can extend an old order.
+    if (a.freshUpper) {
+      const upper = substTerm(a.freshUpper, ctx.trail);
+      if (!lessThan(ctx.store, aT, upper)) return;
+      insertFreeMoment(ctx.store, bT, aT, upper);
+    } else if (!lessThan(ctx.store, aT, bT)) return;
+  } else addOrder(ctx.store, aT, bT);
   next();
 }
 

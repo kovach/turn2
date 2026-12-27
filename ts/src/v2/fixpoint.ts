@@ -58,12 +58,14 @@ export function runFixpoint(
   // `choices`: portable bindings captured from earlier runs, not program text.
   // `lattice`: moment-lattice semantics for max/min (store.ts "Moment
   // lattice"); off = the original fail-on-incomparable semantics.
+  // `freeLattice`: symbolic joins, meets and clamped generators; takes
+  // precedence over `lattice` when both options are set.
   // `accMode`: "demand" (default) computes `#acc` rows only at moments
   // something reads them; "eager" computes them at every settled moment
   // (displays that draw every moment's rows). Ordinary tuples are the same
   // either way (acc.ts). `argIndex: false` turns off the argument indexes
   // (store.ts `argIndexFor`; results are the same, for A/B checks).
-  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; accMode?: AccMode; argIndex?: boolean },
+  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; freeLattice?: boolean; accMode?: AccMode; argIndex?: boolean },
 ): FixpointResult {
   // Eliminate `{...}` exception atoms first: the generated rules are part
   // of the program the handlers see.
@@ -71,7 +73,7 @@ export function runFixpoint(
   const expanded = expand(program);
   const jsFuncs = compileJsDefs(expanded.jsDefs);
   const jsRelFuncs = compileJsRels(expanded.jsRels);
-  const store = createStore({ lattice: options?.lattice ?? false, argIndex: options?.argIndex ?? true });
+  const store = createStore({ freeLattice: options?.freeLattice ?? false, lattice: options?.lattice ?? false, argIndex: options?.argIndex ?? true });
   store.tupleGas = tupleGas;
   store.stats.enabled = options?.stats === true;
   if (options?.profile === true) store.stats.cost = { entries: new Map(), cur: undefined };
