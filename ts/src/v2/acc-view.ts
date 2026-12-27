@@ -18,7 +18,7 @@
 // `runFixpoint` and `evalMatch` maintain.
 
 import type { Term } from "./term.js";
-import { lessThan, tokenOf, type Store } from "./store.js";
+import { ensureDisplayGraph, lessThan, tokenOf, type Store } from "./store.js";
 import { renderAtom, userTerms } from "./print.js";
 import type { AccRow } from "./eval.js";
 
@@ -171,6 +171,7 @@ function accRowsByContent(store: Store): Map<string, { relation: string; at: Map
 export function accRuns(store: Store): AccRun[] {
   const contents = accRowsByContent(store);
   if (contents.size === 0) return [];
+  ensureDisplayGraph(store);
   const cov = momentCovers(store);
   const byTopo = (a: number, b: number): number => cov.topoIndex.get(a)! - cov.topoIndex.get(b)!;
   const runs: AccRun[] = [];
@@ -282,6 +283,7 @@ export function accSnapshot(
   tok: number,
   inspect?: (tok: number) => Map<string, AccRow[]> | undefined,
 ): AccSnapshot {
+  ensureDisplayGraph(store);
   const preds = coverPreds(store, tok).filter((p) => store.settled.has(p));
   const relations: AccSnapshotRelation[] = [];
   for (const [relation, info] of store.accRelations) {

@@ -29,6 +29,20 @@ export interface Store {
   // `(*max ...)` / `(*min ...)` lattice-node moment instead.
   lattice: boolean;
   free: FreeLattice | undefined;
+  // Work mode records insertion bounds for lazy display projection, never
+  // order edges during evaluation. Counters exclude display operations.
+  work?: {
+    bounds: Map<number, [Term, Term]>;
+    projected: boolean;
+    // Last quiet cut, including any still-blocked decisions. For inspecting
+    // a partial run without using the prefix of an unfinished rule sweep.
+    cut?: { moments: number; tuples: number; pending: number[] };
+    scans: number;
+    rounds: number;
+    maxPending: number;
+    maxWidth: number;
+    comparisons: number;
+  };
   // Lattice-node moments by token: the node's kind and its element tokens
   // (an antichain, sorted by token). Empty unless `lattice`.
   latticeNodes: Map<number, LatticeNode>;
@@ -188,6 +202,7 @@ export interface StoreOptions {
   // Moment-lattice semantics for `max` / `min` (see `latticeMax`).
   lattice?: boolean;
   freeLattice?: boolean;
+  scheduler?: "walk" | "work";
   // Index stored tuples by bound argument positions (default on).
   argIndex?: boolean;
 }
@@ -211,6 +226,7 @@ export class GasError extends Error {
 }
 
 export function createStore(opts: StoreOptions = {}): Store {
+  if (opts.scheduler === "work" && !opts.freeLattice) throw new Error("work scheduler requires free-lattice time");
   if ((opts.lattice || opts.freeLattice) && ORDER_STRATEGY !== "old") {
     throw new Error("v2: lattice mode requires ORDER_STRATEGY 'old'");
   }
@@ -223,6 +239,10 @@ export function createStore(opts: StoreOptions = {}): Store {
   return {
     hash,
     lattice: !!(opts.lattice || opts.freeLattice),
+    ...(opts.scheduler === "work" ? { work: {
+      bounds: new Map<number, [Term, Term]>(), projected: false,
+      scans: 0, rounds: 0, maxPending: 0, maxWidth: 0, comparisons: 0,
+    } } : {}),
     free: opts.freeLattice ? new FreeLattice(botTok, topTok) : undefined,
     latticeNodes: new Map(),
     lePos: new Map(),
@@ -374,6 +394,12 @@ export function insertFreeMoment(store: Store, term: Term, l: Term, r: Term): vo
   if (store.momentTerms.has(tok)) return;
   activateFreeMoment(store, lo);
   activateFreeMoment(store, hi);
+  if (store.work) {
+    store.work.bounds.set(tok, [l, r]);
+    store.momentSeq.set(tok, store.momentSeq.size);
+    store.momentTerms.set(tok, term);
+    return;
+  }
   recordEdge(store, l, term);
   recordEdge(store, term, r);
 }
@@ -385,6 +411,11 @@ function activateFreeMoment(store: Store, tok: number): void {
   const free = store.free!;
   const term = free.terms.get(tok);
   if (!term) throw new Error(`unregistered free moment ${tok}`);
+  if (store.work) {
+    store.momentSeq.set(tok, store.momentSeq.size);
+    store.momentTerms.set(tok, term);
+    return;
+  }
   const below = new Set<number>(), above = new Set<number>();
   for (const t of store.momentTerms.keys()) {
     if (t === store.botTok || t === store.topTok) continue;
@@ -399,6 +430,24 @@ function activateFreeMoment(store: Store, tok: number): void {
   for (const t of above) {
     if (![...(store.orderBwd.get(t) ?? [])].some(s => above.has(s))) recordEdge(store, term, momentTermOf(store, t));
   }
+}
+
+// Called only on a returned store. Replay visibility in insertion order so
+// the existing timeline/acc views can use their ordinary graph algorithms.
+export function ensureDisplayGraph(store: Store): void {
+  if (!store.work || store.work.projected) return;
+  const { work, ...rest } = store;
+  const view: Store = { ...rest, momentSeq: new Map(),
+    momentTerms: new Map([[store.botTok, store.bot], [store.topTok, store.top]]) };
+  for (const [tok, term] of store.momentTerms) {
+    const bounds = work.bounds.get(tok);
+    if (!bounds) activateFreeMoment(view, tok);
+    else {
+      recordEdge(view, bounds[0], term);
+      recordEdge(view, term, bounds[1]);
+    }
+  }
+  work.projected = true;
 }
 
 function recordEdge(store: Store, lt: Term, gt: Term): void {

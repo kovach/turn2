@@ -227,7 +227,7 @@ export function exceptionCheckHandler(): MomentHandler {
 
 interface ExnWait { pattern: Term; id: Term; l: Term; r: Term }
 
-function pendingExnWaits(store: Store): ExnWait[] {
+export function pendingExnWaits(store: Store): ExnWait[] {
   const answered = new Set<number>();
   for (const head of ["_exn-clear", "_exn-held"]) {
     for (const idx of candidatesByHead(store, head)) {
@@ -247,7 +247,7 @@ function pendingExnWaits(store: Store): ExnWait[] {
   return out;
 }
 
-function answerExnWait(store: Store, w: ExnWait): boolean {
+export function answerExnWait(store: Store, w: ExnWait): boolean {
   const pat = expandRef(w.pattern, store);
   if (pat === null || pat.tag !== "Atom") return false;
   const [head, ...args] = pat.atom.terms;

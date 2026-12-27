@@ -16,7 +16,7 @@
 
 import { spanKey, type Atom, type Span, type Term } from "./term.js";
 import type { Store } from "./store.js";
-import { tokenOf } from "./store.js";
+import { ensureDisplayGraph, tokenOf } from "./store.js";
 import { renderAtom, renderTerm, renderTermShallow } from "./print.js";
 import { accRelationVisible, accRuns, isAccRow, type AccRun } from "./acc-view.js";
 
@@ -274,6 +274,7 @@ export function layoutTimeline(
   opts: TimelineOpts,
   measure: Measurer = defaultMeasurer,
 ): TimelineLayout {
+  ensureDisplayGraph(store);
   const sidebarTuples: { idx: number; head: string }[] = [];
   const allMainTuples: number[] = [];
 

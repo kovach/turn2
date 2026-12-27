@@ -23,6 +23,7 @@ import {
   resolveRngChoice,
   type RngCommit,
 } from "./scheduler.js";
+import { runWorkRound, finishWork } from "./work-frontier.js";
 import { markResolved, settleMoments, runWalkRound, type MomentHandler } from "./moment-walk.js";
 import { accHandler, accRowsAt, compileAcc, type AccMode } from "./acc.js";
 import { renderTermShallow } from "./print.js";
@@ -60,12 +61,13 @@ export function runFixpoint(
   // lattice"); off = the original fail-on-incomparable semantics.
   // `freeLattice`: symbolic joins, meets and clamped generators; takes
   // precedence over `lattice` when both options are set.
+  // `scheduler`: "work" orders demand barriers only (free lattice, demand mode).
   // `accMode`: "demand" (default) computes `#acc` rows only at moments
   // something reads them; "eager" computes them at every settled moment
   // (displays that draw every moment's rows). Ordinary tuples are the same
   // either way (acc.ts). `argIndex: false` turns off the argument indexes
   // (store.ts `argIndexFor`; results are the same, for A/B checks).
-  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; freeLattice?: boolean; accMode?: AccMode; argIndex?: boolean },
+  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; lattice?: boolean; freeLattice?: boolean; scheduler?: "walk" | "work"; accMode?: AccMode; argIndex?: boolean },
 ): FixpointResult {
   // Eliminate `{...}` exception atoms first: the generated rules are part
   // of the program the handlers see.
@@ -73,7 +75,13 @@ export function runFixpoint(
   const expanded = expand(program);
   const jsFuncs = compileJsDefs(expanded.jsDefs);
   const jsRelFuncs = compileJsRels(expanded.jsRels);
-  const store = createStore({ freeLattice: options?.freeLattice ?? false, lattice: options?.lattice ?? false, argIndex: options?.argIndex ?? true });
+  if (options?.scheduler === "work" && options.accMode === "eager") {
+    throw new Error("work scheduler requires demand-mode aggregates");
+  }
+  const store = createStore({
+    scheduler: options?.scheduler ?? "walk", freeLattice: options?.freeLattice ?? false,
+    lattice: options?.lattice ?? false, argIndex: options?.argIndex ?? true,
+  });
   store.tupleGas = tupleGas;
   store.stats.enabled = options?.stats === true;
   if (options?.profile === true) store.stats.cost = { entries: new Map(), cur: undefined };
@@ -146,18 +154,9 @@ export function runFixpoint(
     },
   };
   // The non-monotone part, as moment handlers (plans/v2-moment-walk.md).
-  const handlers: MomentHandler[] = [
-    choiceHandler(),
-    exceptionCheckHandler(),
-    // `#acc` relations (plans/v2-acc-relations.md): the snapshot at a
-    // moment is fixed when it settles, once its other handlers are quiet;
-    // rows are computed there or on demand (acc.ts).
-    accHandler(compiledAcc, jsFuncs, jsRelFuncs, {
-      mode: options?.accMode ?? "demand",
-      markers: markerReads,
-      constrainReads,
-    }),
-  ];
+  const aggregates = accHandler(compiledAcc, jsFuncs, jsRelFuncs, {
+    mode: options?.accMode ?? "demand", markers: markerReads, constrainReads,
+  });
   let totalIters = 0;
   const rngCommits: RngCommit[] = [];
 
@@ -167,11 +166,13 @@ export function runFixpoint(
   const cost = store.stats.cost;
   const frame = cost !== undefined ? costEnter(cost, "engine", 0, "engine (rest)") : undefined;
   try {
-    const result = runLoop(expanded, store, gas, totalIters, jsFuncs, jsRelFuncs, handlers, options?.random, rngCommits, choiceMap(options?.choices ?? []));
+    const result = runLoop(expanded, store, gas, totalIters, jsFuncs, jsRelFuncs, aggregates, options?.random, rngCommits, choiceMap(options?.choices ?? []));
     resolveExceptionProvenance(store, program.provLinks);
+    if (store.work) finishWork(store);
     return { ...result, rules: expanded.rules, ...accAt };
   } catch (e) {
     if (e instanceof GasError) {
+      if (store.work) finishWork(store);
       // Partial (gas-limited) stores feed the views too — fix up their
       // provenance as well.
       resolveExceptionProvenance(store, program.provLinks);
@@ -298,7 +299,7 @@ function lateConstraintStatus(store: Store, e: ConstraintPlacementError): Fixpoi
   };
 }
 
-function runLoop(expanded: Program, store: Store, gas: number, startIters: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, handlers: readonly MomentHandler[], explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
+function runLoop(expanded: Program, store: Store, gas: number, startIters: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, aggregates: ReturnType<typeof accHandler>, explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
   let totalIters = startIters;
   // The random stream is latched at the first rng roll: an explicitly
   // passed options.random wins (harness control); else a program-provided
@@ -307,6 +308,7 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
   // after the latch have no effect ("seed once, at startup").
   let random: (() => number) | null = explicitRandom ?? null;
   const cost = store.stats.cost;
+  const handlers: MomentHandler[] = [choiceHandler(), exceptionCheckHandler(), aggregates];
   const ranOnce = new Set<Rule>();
   while (true) {
     const innerIters = inFrame(cost, "inner-loop sweeps", () => innerLoop(expanded, store, gas - totalIters, jsFuncs, jsRelFuncs, ranOnce));
@@ -322,9 +324,11 @@ function runLoop(expanded: Program, store: Store, gas: number, startIters: numbe
     // frontier moments and continue without re-running the rules (nothing
     // changed). Only when every frontier moment is blocked do the choices
     // there surface.
-    let round = inFrame(cost, "walk rounds", () => runWalkRound(store, handlers));
+    let round = store.work
+      ? inFrame(cost, "work frontier", () => runWorkRound(store, aggregates))
+      : inFrame(cost, "walk rounds", () => runWalkRound(store, handlers));
     let resolvedProgress = false;
-    while (!round.progress && !round.exhausted) {
+    while (!store.work && !round.progress && !round.exhausted) {
       // A quiet round: the folds at every frontier moment have settled.
       // Settle hooks run now — before anything is marked and before choices
       // surface (acc rows; plans/v2-choice-components-by-moment.md step 6).

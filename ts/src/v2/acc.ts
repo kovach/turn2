@@ -369,7 +369,7 @@ export function accHandler(
   jsFuncs: Map<string, CompiledJs>,
   jsRels: Map<string, CompiledJsRel[]>,
   opts: AccHandlerOptions = {},
-): MomentHandler {
+): MomentHandler & { scanChoices(store: Store): void } {
   const mode = opts.mode ?? "eager";
   const all = [...compiled.decls.keys()];
   let choiceSeen = 0;
@@ -417,6 +417,7 @@ export function accHandler(
   };
   return {
     name: "acc",
+    scanChoices,
     exclusive: true,
     // Pending demand at a settled moment (frontier or resolved): compute it
     // from the watermark. Anything else is left to `settle`.

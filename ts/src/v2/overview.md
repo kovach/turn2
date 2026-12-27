@@ -180,6 +180,14 @@ The v2 store: interval-bearing hashconsed tuples, head indexing, and the moment-
 - `leastUpperBound` — join over the moment lattice (`null` when ≥2 incomparable minimal upper bounds)
 - `GasError` / `ORDER_STRATEGY` — tuple-budget exhaustion sentinel; lazy-`"old"` vs eager order-maintenance switch
 
+# work-frontier.ts
+
+Opt-in v2 scheduler (`--work-scheduler`, editor `?work-scheduler`, API `{freeLattice:true, scheduler:"work"}`); requires demand-mode acc. The default remains the moment walk. See `plans/v2-work-driven-scheduler.md`.
+
+- `runWorkRound` — after each monotone drain reconstruct pending reads (including negative markers and choice demand), exception waits and unanswered choices. Find minimal canonical times, with a fast path for siblings in the same window. Prefer shallower lower-bound chains among incomparable productive jobs to reduce changes to option ordering; this is a tie policy, not a proof of identical seeded behavior for arbitrary programs. Serve late reads from frozen snapshots, answer exceptions before taking new snapshots, and drain after any new rows. Empty folds retire even when no row is published. A blocked deadline stays pending. The outer loop still handles components, replay and RNG.
+- `finishWork` — at a quiet return infer inspection state for inert timestamps outside the pending cones. Never replace a frozen pre-answer watermark. Gas-limited stores use the last quiet cut, never the unfinished sweep. `store.work` holds counters and insertion bounds; `ensureDisplayGraph` reconstructs the projected graph on first timeline/acc view rather than during evaluation. `accAt` alone needs no graph.
+- `src/scratch/work-compare.ts` — compare separate work and free-walk evaluations, including seeded replay, aggregate probes and microbenchmarks. Run from `ts/` with `PROFILE=1 node --import tsx src/scratch/work-compare.ts`.
+
 # moment-walk.ts
 
 The scheduler's interface for calculating things along the moment order (plans/v2-moment-walk.md). A Turn program has a monotone part (the rules, run to quiescence by fixpoint.ts's inner loop) and a non-monotone part (`#acc` rows, `not` reads, exception defaults, choice resolution) that must observe a *complete* state at a moment. The walk stratifies the non-monotone part by the temporal order the monotone part computed: after each monotone fixpoint it takes the **frontier** — the minimal unresolved moments — and runs every registered `MomentHandler` at each of them. A handler may add tuples (`progress`), may be waiting on the outside world (`blocked`, a `you` choice), or may have nothing to do. A moment is marked **resolved** once a round makes no progress anywhere and no handler is blocked at it. The walk knows nothing about aggregates or choices; those are the handlers in scheduler.ts.

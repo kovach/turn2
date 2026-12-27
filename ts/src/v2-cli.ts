@@ -72,6 +72,7 @@ ${STAGE_HELP}
   --out applies to the eval stage only (default: tuples).
   --lattice (eval only): max/min of incomparable moments build lattice-node
     moments instead of failing the match.
+  --work-scheduler (eval only): schedule pending work only; implies --free-lattice.
   --free-lattice (eval only): use symbolic free-lattice timestamps and joins.
   --acc-eager (eval only): compute '#acc' rows at every settled moment, not
     only where read (ordinary tuples are the same; v2/acc.ts).
@@ -98,6 +99,7 @@ export interface RunOptions {
   // Eval with moment-lattice max/min (v2/store.ts "Moment lattice").
   lattice: boolean;
   freeLattice: boolean;
+  workScheduler: boolean;
   // Eval with eager `#acc` rows (v2/acc.ts): every settled moment.
   accEager: boolean;
   joinStats: boolean;
@@ -115,6 +117,7 @@ export const DEFAULT_OPTIONS: RunOptions = {
   pretty: false,
   lattice: false,
   freeLattice: false,
+  workScheduler: false,
   accEager: false,
   joinStats: false,
   ruleProfile: false,
@@ -151,7 +154,8 @@ export function runStage(stage: Stage, parsed: Program, opts: RunOptions, source
     const { store, status } = runFixpoint(parsed, opts.gas, opts.tupleGas, {
       choices: opts.choices ?? [],
       lattice: opts.lattice,
-      freeLattice: opts.freeLattice,
+      freeLattice: opts.freeLattice || opts.workScheduler,
+      scheduler: opts.workScheduler ? "work" : "walk",
       accMode: opts.accEager ? "eager" : "demand",
       stats: opts.joinStats,
       profile: opts.ruleProfile,
@@ -287,6 +291,9 @@ function main(argv: string[]): void {
         break;
       case "--pretty":
         opts.pretty = true;
+        break;
+      case "--work-scheduler":
+        opts.workScheduler = true;
         break;
       case "--free-lattice":
         opts.freeLattice = true;
