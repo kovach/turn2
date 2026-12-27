@@ -10,7 +10,7 @@
 // it. ρ (`readout`) reads the carrier back out as zero or more value terms:
 // that is the one coercion from "a value per key" to "rows of a relation".
 //
-//   | stage        | @sum | @count | @min      | @last                   | @arg-min           | boolean          |
+//   | stage        | @sum | @count | @min / @min-int | @last                   | @arg-min           | boolean          |
 //   |--------------|------|--------|-----------|-------------------------|--------------------|------------------|
 //   | η inject     | a    | 1      | a         | {(t, a)}                | {(a, n)}           | true             |
 //   | ⊕ combine    | +    | +      | min       | ∪, keep temporal maxima | ∪, keep minimal n  | ∨                |
@@ -21,8 +21,8 @@
 // Single- vs multi-valued is a property of ρ, not of the op: `@last` and
 // `@arg-min` are monoids on sets whose ρ is the identity, so a key gets zero
 // or more rows. Identities without a term (`∞`, `false`) read out as ∅. A
-// keyless relation's zero row is `ρ(e)`. Recursion through an op has a least
-// fixpoint iff ⊕ is idempotent (the carrier is then a semilattice).
+// keyless relation's zero row is `ρ(e)`. Idempotent ⊕ gives a semilattice;
+// least-fixpoint reasoning also requires monotone recursive rules.
 //
 // ADDING AN OP
 //
@@ -146,7 +146,7 @@ function renderShallow(t: Term, store: Store): string {
 
 interface NumCarrier { n: number; }
 
-// `@min`: ∞ is `null`. Equal `n` means token-equal Peano terms, so no
+// `@min` and `@min-int`: ∞ is `null`. Equal `n` means token-equal canonical terms, so no
 // spelling tie-break is needed; moments union.
 type MinCarrier = { n: number; term: Term; moments: Term[] } | null;
 
@@ -224,6 +224,18 @@ const minOp: AccOpDef<MinCarrier> = {
   idempotent: true,
 };
 
+// Same minimum and tie handling as @min, but with the integer symbols
+// used by @js. Reject lossy conversions and normalize leading zeros / -0.
+const minIntOp: AccOpDef<MinCarrier> = {
+  ...minOp,
+  name: "min-int",
+  inject(value, moment, store, where) {
+    const n = value.tag === "Symbol" && /^-?\d+$/.test(value.name) ? Number(value.name) : NaN;
+    if (!Number.isSafeInteger(n)) throw domainError(where, "min-int", "a safe integer", value, store);
+    return { n, term: sym(String(n)), moments: [moment] };
+  },
+};
+
 const lastOp: AccOpDef<LastEntry[]> = {
   name: "last",
   arity: 1,
@@ -288,6 +300,7 @@ export const ACC_OPS = {
   sum: sumOp,
   count: countOp,
   min: minOp,
+  "min-int": minIntOp,
   last: lastOp,
   "arg-min": argMinOp,
   bool: boolOp,

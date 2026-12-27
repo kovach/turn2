@@ -293,6 +293,7 @@ The ops, and what a key's rows look like:
 | `@sum` | a numeric symbol (`3`) | one, the total | not meaningful |
 | `@count` | `()` | one, a Peano nat `(s (s z))` | not meaningful |
 | `@min` | a Peano nat | one, the least | fine (shortest paths) |
+| `@min-int` | a safe integer (`3`, `-7`) | one, the least | weighted shortest paths |
 | `@last` | any term | one per temporally latest contribution | fine |
 | `@arg-min` | `(pair A N)`, `N` Peano | one `(pair A Nmin)` per `A` attaining the least `N` | fine |
 | *(no `@`)* | nothing extra | the key is present or absent | fine (reachability) |
@@ -314,9 +315,29 @@ edge A B / distance A B (s z)
 edge A B, distance B C L / distance A C (s L)
 ```
 
-The recursion converges because `@min` only ever decreases. The same rule
-shape with `@sum` or `@count` has no well-defined fixpoint; the engine does
-not check, and reports an error if the computation fails to settle.
+For weighted paths from one source, use ordinary integers instead
+(`ts/data/v2/shortest-paths.t`):
+
+```
+#js (add x y) { return x + y; }
+#acc distance : node @min-int
+source A / distance A 0
+distance A D, edge A B W / distance B @js(add D W)
+```
+
+Positive reads can recurse directly or mutually. Each round reads the
+previous round's rows and adds contributions to those already found.
+A cheaper distance to A gives a cheaper candidate for B along the same
+edge, so keeping the old candidates is harmless. On a finite graph with
+nonnegative weights and safe integer path costs, the distances settle.
+Ordinary rules see only the final rows; unreachable nodes have no row.
+
+This reasoning depends on the rule, not just the op. For example, testing
+`D = 10` inside the recursion can leave a contribution behind after `D`
+improves to 5. Put tests that need the final minimum outside the cycle.
+Only `not` requires a strictly earlier acc stratum. The engine doesn't
+check monotonicity; it reports an error if iteration hits the round cap
+(as with a reachable negative cycle).
 
 Recursive views belong here, not in `^` rules. A `^` recursion over cyclic
 data (`turn, reach A B, edge B C, ^reach A C` over a cycle) never terminates —

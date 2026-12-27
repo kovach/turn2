@@ -14,9 +14,9 @@
 // Evaluation stratifies the acc relations over their read dependencies
 // (edge r → s when a rule with head s reads r), evaluates each SCC in
 // topological order, and iterates a recursive SCC to a fixpoint with
-// accumulating contributions. When every op in the SCC is idempotent that
-// is a least fixpoint; otherwise the program is assumed well-defined (the
-// section's clause) and a round cap turns divergence into an error.
+// accumulating contributions. For idempotent ops and monotone rules this
+// computes the least fixpoint on convergence. Monotonicity is not checked;
+// a round cap guards against divergence.
 //
 // The work frontier freezes a tuple watermark before serving the first
 // read or choice at a moment. Later reads use that same prefix, so a
@@ -306,7 +306,9 @@ function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): Ac
 }
 
 function rowSig(store: Store, r: AccRow): string {
-  return r.terms.map((t) => tokenOf(store, t)).join("|");
+  // A tied minimum can advance the moment without changing the value.
+  // Acc readers propagate that moment, and @last observes it.
+  return [tokenOf(store, r.moment), ...r.terms.map((t) => tokenOf(store, t))].join("|");
 }
 
 function sameRows(store: Store, a: readonly AccRow[], b: readonly AccRow[]): boolean {

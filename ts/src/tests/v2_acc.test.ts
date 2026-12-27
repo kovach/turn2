@@ -5,6 +5,7 @@
 // that moment; ordinary rules read them at their anchor's left endpoint.
 // The op registry (acc-ops.ts) is checked against its monoid laws.
 
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
 import { runFixpoint } from "../v2/fixpoint.js";
@@ -259,6 +260,34 @@ c, crowded L, ^crowded-c L
 
 // ===== 6) Recursion: shortest paths, arg-min, domain errors ==================
 {
+  const src = readFileSync(new URL("../../data/v2/shortest-paths.t", import.meta.url), "utf8");
+  const { store, status } = runFixpoint(ok(src));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "answer"), ["answer a 0", "answer b 5", "answer c 2", "answer d 6"]);
+  console.log("PASS: recursive @min-int propagates later improvements before publishing distances");
+}
+{
+  // A later path ties the direct cost. Only the row's moment changes,
+  // but that changes the winner of the downstream @last.
+  const { store, status } = runFixpoint(ok(`
+#acc distance : node @min-int
+#acc latest : @last
+seed N D / distance N D
+distance a D, link / distance b D
+distance b D / latest D
+marker / latest old
+
+~game
+  ~first; ~middle; ~later; ~check
+first, +seed b 1
+middle, +marker
+later, +seed a 1, +link
+check, latest X, ^winner X
+`));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "winner"), ["winner 1"]);
+}
+{
   const { store, status } = runFixpoint(ok(`
 #acc distance : location location @min
 #acc min-path : location location (@arg-min location)
@@ -460,6 +489,10 @@ hit me 3, hit me 4, damage me N, +total N
     sum: { ok: [[V(sym("3")), m1], [V(sym("4")), m2], [V(sym("5")), j]], bad: [V(sym("x")), V(peano(2))] },
     count: { ok: [[V(atom()), m1], [V(atom()), m2], [V(atom()), j]], bad: [] },
     min: { ok: [[V(peano(3)), m1], [V(peano(1)), m2], [V(peano(1)), j]], bad: [V(sym("1")), V(sym("x"))] },
+    "min-int": {
+      ok: [[V(sym("10")), m1], [V(sym("-2")), m2], [V(sym("-02")), j]],
+      bad: [V(peano(2)), V(sym("3x")), V(sym("9007199254740992"))],
+    },
     last: { ok: [[V(sym("a")), m1], [V(sym("b")), m2], [V(sym("c")), j]], bad: [] },
     "arg-min": {
       ok: [[V(atom(sym("pair"), sym("p"), peano(2))), m1], [V(atom(sym("pair"), sym("q"), peano(2))), m2], [V(atom(sym("pair"), sym("r"), peano(5))), j]],
