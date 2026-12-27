@@ -871,13 +871,7 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
       v3 = runV3(parsed, [userSource, ...v3Answers].join("\n"), { tupleGas });
       result = v3;
     } else {
-      const params = new URLSearchParams(location.search);
-      const lattice = params.has("lattice");
-      const scheduler = params.has("work-scheduler") ? "work" : "walk";
-      const freeLattice = scheduler === "work" || params.has("free-lattice");
-      // Eager mode computes every #acc relation at every settled moment.
-      const accMode = params.get("acc") === "eager" ? "eager" : "demand";
-      result = runFixpoint(parsed, gas, tupleGas, { lattice, freeLattice, scheduler, accMode, choices: groups.flat() });
+      result = runFixpoint(parsed, gas, tupleGas, { choices: groups.flat() });
       // These rolls are already in the store; no second run needed.
       const rolls = result.rngCommits;
       if (rolls.length) {

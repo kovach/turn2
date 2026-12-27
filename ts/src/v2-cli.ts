@@ -70,12 +70,6 @@ ${STAGE_HELP}
 
   --choices <file.json> (eval only): replay answers from replay-choices.ts.
   --out applies to the eval stage only (default: tuples).
-  --lattice (eval only): max/min of incomparable moments build lattice-node
-    moments instead of failing the match.
-  --work-scheduler (eval only): schedule pending work only; implies --free-lattice.
-  --free-lattice (eval only): use symbolic free-lattice timestamps and joins.
-  --acc-eager (eval only): compute '#acc' rows at every settled moment, not
-    only where read (ordinary tuples are the same; v2/acc.ts).
   --join-stats (eval only): print per-join-site candidate counts to stderr
     (scanned, args unified, surviving later filters; v2/stats.ts).
   --rule-profile (eval only): print self time and work per source rule (and
@@ -96,12 +90,6 @@ export interface RunOptions {
   lines: boolean;
   // Render rules with the pretty printer (v2/pretty-ir.ts).
   pretty: boolean;
-  // Eval with moment-lattice max/min (v2/store.ts "Moment lattice").
-  lattice: boolean;
-  freeLattice: boolean;
-  workScheduler: boolean;
-  // Eval with eager `#acc` rows (v2/acc.ts): every settled moment.
-  accEager: boolean;
   joinStats: boolean;
   ruleProfile: boolean;
 }
@@ -115,10 +103,6 @@ export const DEFAULT_OPTIONS: RunOptions = {
   matches: undefined,
   lines: false,
   pretty: false,
-  lattice: false,
-  freeLattice: false,
-  workScheduler: false,
-  accEager: false,
   joinStats: false,
   ruleProfile: false,
 };
@@ -153,10 +137,6 @@ export function runStage(stage: Stage, parsed: Program, opts: RunOptions, source
   if (stage === "eval") {
     const { store, status } = runFixpoint(parsed, opts.gas, opts.tupleGas, {
       choices: opts.choices ?? [],
-      lattice: opts.lattice,
-      freeLattice: opts.freeLattice || opts.workScheduler,
-      scheduler: opts.workScheduler ? "work" : "walk",
-      accMode: opts.accEager ? "eager" : "demand",
       stats: opts.joinStats,
       profile: opts.ruleProfile,
     });
@@ -291,18 +271,6 @@ function main(argv: string[]): void {
         break;
       case "--pretty":
         opts.pretty = true;
-        break;
-      case "--work-scheduler":
-        opts.workScheduler = true;
-        break;
-      case "--free-lattice":
-        opts.freeLattice = true;
-        break;
-      case "--lattice":
-        opts.lattice = true;
-        break;
-      case "--acc-eager":
-        opts.accEager = true;
         break;
       case "--join-stats":
         opts.joinStats = true;
