@@ -238,8 +238,7 @@ function isInternalHead(name: string | null): boolean {
 // moments — without it, two displayed moments connected only via hidden
 // intermediaries would land at the same rank, violating the visual ordering
 // invariant. bot/top are baked in: bot is below every other displayed moment,
-// top is above every other. (`store.orderFwd` itself omits bot/top edges per
-// `addOrder`'s contract.)
+// top is above every other. (`store.orderFwd` itself omits bot/top edges by design.)
 function reachability(store: Store, displayed: Set<number>): Map<number, Set<number>> {
   const botTok = store.botTok;
   const topTok = store.topTok;

@@ -1,9 +1,8 @@
 # v2: work-driven scheduling for free-lattice time
 plan: plans/v2-work-driven-scheduler.md
-(implemented as an opt-in reconstructed frontier; follow-up to `discussions/implicit-moments.md` and `52f188e`)
 
-- `--work-scheduler` / `?work-scheduler` implies free-lattice time and requires demand-mode acc; see `ts/src/v2/work-frontier.ts`. No runtime graph projection; materialize edges for views only. No incremental queue yet.
-- `ts/src/tests/v2_work_scheduler.test.ts` and `ts/src/scratch/work-compare.ts` cover semantic regressions and differential replays. Incomparable jobs need not have the old walk's exact batching; keep opt-in.
+- The only v2 execution path is now symbolic free-lattice time, demand-driven snapshots and a reconstructed work frontier. Display edges are projected lazily. See `ts/src/v2/overview.md` and `notes/free-lattice-cost.md`.
+- Tests: `ts/src/tests/v2_work_scheduler.test.ts`, `ts/src/tests/v2_free_lattice.test.ts`; seeded replays: `ts/src/scratch/replay-bench.ts`. The old differential harness is available at `012ec90`.
 
 # v3: Turn compiled to episode procedures
 plan: plans/v3-procedural.md

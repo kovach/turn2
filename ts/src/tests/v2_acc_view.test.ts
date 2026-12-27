@@ -4,19 +4,34 @@
 import assert from "node:assert/strict";
 import { parse } from "../v2/parse.js";
 import { runFixpoint } from "../v2/fixpoint.js";
-import { addOrder, addTuple, createStore, intern, tokenOf, type Store } from "../v2/store.js";
+import { insertFreeMoment, addTuple, createStore, intern, tokenOf, type Store } from "../v2/store.js";
 import type { Term } from "../v2/term.js";
 import { renderAtom } from "../v2/print.js";
 import { accRuns, accSnapshot, isAccRow, type AccRun } from "../v2/acc-view.js";
 import { layoutTimeline, renderTimeline, DEFAULT_OPTS } from "../v2/timeline.js";
 import { momentKey } from "../v2/render-output.js";
 
-// Eager acc evaluation: these tests check how every settled moment's rows
-// are drawn, and the default (demand) mode writes rows only where read.
+// Materialize a dense display fixture from settled snapshots, after evaluation.
 function run(src: string, random?: () => number): Store {
   const p = parse(src);
   if ("message" in p) throw new Error(`parse error line ${p.line}: ${p.message}`);
-  return runFixpoint(p, 200, 5000, random === undefined ? { accMode: "eager" } : { random, accMode: "eager" }).store;
+  const { store, accAt } = runFixpoint(p, 200, 5000, random ? { random } : {});
+  for (const tok of store.settled) {
+    const m = store.momentTerms.get(tok)!;
+    const rows = accAt!(tok)!;
+    const done = store.accComputed.get(tok) ?? new Set<string>();
+    for (const [name, values] of rows) {
+      if (done.has(name)) continue;
+      const head: Term = { tag: "Symbol", name };
+      for (const { terms } of values) {
+        const id = intern(store, { tag: "Id", atom: { terms: [{ tag: "Symbol", name: "*acc" }, head, ...terms, m] } });
+        addTuple(store, { terms: [head, ...terms, id] }, m, m);
+      }
+      done.add(name);
+    }
+    store.accComputed.set(tok, done);
+  }
+  return store;
 }
 
 const label = (store: Store, r: AccRun): string => renderAtom(store, store.tuples[r.tupleIndex]!.atom);
@@ -231,8 +246,12 @@ after, n N, +seen N
   const s = createStore();
   const sym = (name: string): Term => ({ tag: "Symbol", name });
   const [m, a, b, j, z] = ["m", "a", "b", "j", "z"].map((n) => intern(s, sym(n))) as [Term, Term, Term, Term, Term];
-  addOrder(s, m, a); addOrder(s, m, b); addOrder(s, a, j); addOrder(s, b, j); addOrder(s, j, z);
-  addOrder(s, m, j); // a non-cover edge: must not let a chain skip a / b
+  insertFreeMoment(s, m, s.bot, s.top);
+  insertFreeMoment(s, j, m, s.top); // non-cover edge: must not skip a / b
+  insertFreeMoment(s, a, m, j);
+  insertFreeMoment(s, b, m, j);
+  insertFreeMoment(s, z, j, s.top);
+
   s.accRelations.set("v", { readByRules: true });
   const row = (val: string, at: Term): void => {
     addTuple(s, { terms: [sym("v"), sym(val), intern(s, { tag: "Id", atom: { terms: [sym("*acc"), sym(val), at] } })] }, at, at);
@@ -317,10 +336,10 @@ after, n N, +seen N
 {
   // Demand mode computes a relation only where something reads it: all
   // three at c's start, nothing at b's. With the run's `accAt` the
-  // inspector fills b in — eager's rows there — and diffs against a's.
+  // inspector fills b in — the dense fixture’s rows there — and diffs against a's.
   const p = parse(OCC);
   if ("message" in p) throw new Error(p.message);
-  const dem = runFixpoint(p, 200, 5000, { accMode: "demand" });
+  const dem = runFixpoint(p, 200, 5000);
   const eag = run(OCC);
   const src = (snap: ReturnType<typeof accSnapshot>): string[] => snap.relations.map((r) => `${r.relation}:${r.source}`);
   const atC = accSnapshot(dem.store, startOf(dem.store, "c"));
@@ -335,7 +354,7 @@ after, n N, +seen N
   assert.deepEqual(src(insp), ["at:inspect", "occupancy:inspect", "crowded:inspect"]);
   const want = accSnapshot(eag, startOf(eag, "b"));
   const rows = (x: typeof insp) => x.relations.map((r) => [r.relation, r.rows.map((w) => [w.label, w.status]), r.gone]);
-  assert.deepEqual(rows(insp), rows(want), "inspected rows and diff equal eager's");
+  assert.deepEqual(rows(insp), rows(want), "inspected rows and diff equal the dense fixture’s");
   assert.ok(insp.relations.every((r) => r.rows.every((w) => w.tupleIndex === -1)));
   console.log("PASS: the inspector fills in relations demand mode skipped, via accAt");
 }

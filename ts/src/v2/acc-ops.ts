@@ -142,11 +142,6 @@ function renderShallow(t: Term, store: Store): string {
   }
 }
 
-function lubOr(store: Store, moments: readonly Term[], fallback: Term): Term {
-  if (moments.length === 0) return fallback;
-  return leastUpperBound(store, [...moments]) ?? fallback;
-}
-
 // ----- carriers -----
 
 interface NumCarrier { n: number; }
@@ -224,7 +219,7 @@ const minOp: AccOpDef<MinCarrier> = {
   },
   readout(a, store) {
     if (a === null) return [];
-    return [{ value: a.term, moment: lubOr(store, a.moments, store.bot) }];
+    return [{ value: a.term, moment: leastUpperBound(store, a.moments) }];
   },
   idempotent: true,
 };
@@ -271,7 +266,7 @@ const argMinOp: AccOpDef<ArgMinCarrier> = {
   },
   readout(a, store) {
     const out: AccReadout[] = [];
-    for (const e of a.byA.values()) out.push({ value: e.pair, moment: lubOr(store, e.moments, store.bot) });
+    for (const e of a.byA.values()) out.push({ value: e.pair, moment: leastUpperBound(store, e.moments) });
     return out;
   },
   idempotent: true,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { runFixpoint } from "../v2/fixpoint.js";
 import { parse } from "../v2/parse.js";
 import { renderAtom } from "../v2/print.js";
-import { createStore, demandAcc, insertFreeMoment, intern, latticeMax, latticeMin, lessEq, lessThan, tokenOf } from "../v2/store.js";
+import { createStore, ensureDisplayGraph, demandAcc, insertFreeMoment, intern, latticeMax, latticeMin, lessEq, lessThan, tokenOf } from "../v2/store.js";
 import type { Term } from "../v2/term.js";
 
 // Independent finite reference: close the original constraints under
@@ -40,7 +40,7 @@ function pick(n: number) {
   return Math.floor(n * seed / 2 ** 32);
 }
 for (let trial = 0; trial < 500; trial++) {
-  const s = createStore({ freeLattice: true });
+  const s = createStore();
   const steps: Step[] = [["bound", 0, 0], ["bound", 1, 1]];
   const terms = [s.bot, s.top];
   const tok = (x: Term) => tokenOf(s, x);
@@ -58,9 +58,10 @@ for (let trial = 0; trial < 500; trial++) {
     steps.push([op, a, b]);
   }
   const ref = saturate(steps);
-  // Activate in reverse order. The materialized scheduler graph must give
+  // Activate in reverse order. The projected display graph must give
   // exactly the same answers as the logical order (sentinels are implicit).
   for (const t of [...terms].reverse()) demandAcc(s, tok(t), "example");
+  ensureDisplayGraph(s);
   terms.forEach((x, i) => {
     const reached = new Set([tok(x)]);
     for (const t of reached) for (const next of s.orderFwd.get(t) ?? []) reached.add(next);
@@ -71,12 +72,12 @@ for (let trial = 0; trial < 500; trial++) {
     });
   });
 }
-console.log("PASS: 800,000 order, equality and scheduler reachability checks");
+console.log("PASS: 800,000 order, equality and display reachability checks");
 
-function run(src: string, accMode: "eager" | "demand" = "demand") {
+function run(src: string) {
   const p = parse(src);
   if ("message" in p) throw new Error(p.message);
-  const result = runFixpoint(p, 500, 5000, { freeLattice: true, accMode });
+  const result = runFixpoint(p, 500, 5000);
   assert.equal(result.status.kind, "done");
   return result;
 }
@@ -92,15 +93,15 @@ phase, +q
 phase, +r
 read, latest V, +result V
 `;
-for (const mode of ["eager", "demand"] as const) {
+{
   for (const suffix of ["", "p, q, missing, +never\n"]) {
-    const { store: s, accAt } = run(base + suffix, mode);
+    const { store: s, accAt } = run(base + suffix);
     const rows = (head: string) => (s.byHead.get(head) ?? []).map(i => s.tuples[i]!);
     assert.deepEqual(rows("result").map(t => renderAtom(s, t.atom)).sort(), ["result pair", "result single"]);
     const m = tokenOf(s, rows("read")[0]!.l);
     assert.equal(accAt!(m)!.get("latest")!.length, 2);
-    assert(s.free!.terms.size > 0);
-    for (const t of s.free!.terms.keys()) assert(!s.momentTerms.has(t));
+    assert(s.free.terms.size > 0);
+    for (const t of s.free.terms.keys()) assert(!s.momentTerms.has(t));
   }
 }
 
@@ -115,5 +116,5 @@ thing b, thing a, present X, +again X
 `);
 assert.equal(s.byHead.get("both")?.length, 2);
 assert.equal(s.byHead.get("again")?.length, 2);
-assert.equal([...s.free!.terms.keys()].filter(t => s.settled.has(t)).length, 1);
+assert.equal([...s.free.terms.keys()].filter(t => s.settled.has(t)).length, 1);
 console.log("PASS: stable @last, failed matches, demanded join snapshots");

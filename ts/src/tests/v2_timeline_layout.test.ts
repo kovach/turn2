@@ -7,7 +7,7 @@ import { captureChoices, runFixpoint } from "../v2/fixpoint.js";
 import { timelineCollapseKey } from "../v2/render-output.js";
 import { renderAtom } from "../v2/print.js";
 import { layoutTimeline, DEFAULT_OPTS, type TimelineOpts, type TimelineLayout } from "../v2/timeline.js";
-import { addOrder, addTuple, createStore, intern } from "../v2/store.js";
+import { insertFreeMoment, addTuple, createStore, intern } from "../v2/store.js";
 import type { Term } from "../v2/term.js";
 
 const SOURCE = `
@@ -347,9 +347,11 @@ console.log("PASS: collapsed intervals hide contained episodes and interior fact
   const dupStore = createStore();
   const dsym = (name: string): Term => ({ tag: "Symbol", name });
   const [d1, d2, d3, d4] = ["d1", "d2", "d3", "d4"].map((n) => intern(dupStore, dsym(n))) as [Term, Term, Term, Term];
-  addOrder(dupStore, d1, d2);
-  addOrder(dupStore, d2, d3);
-  addOrder(dupStore, d3, d4);
+  let prevd = dupStore.bot;
+  for (const t of [d1, d2, d3, d4]) {
+    insertFreeMoment(dupStore, t, prevd, dupStore.top);
+    prevd = t;
+  }
   addTuple(dupStore, { terms: [dsym("a"), dsym("ida")] }, d1, d4);
   addTuple(dupStore, { terms: [dsym("b"), dsym("idb")] }, d1, d4);
   addTuple(dupStore, { terms: [dsym("c"), dsym("idc")] }, d2, d3);
@@ -500,8 +502,11 @@ pick C
   const ps = createStore();
   const sym = (name: string): Term => ({ tag: "Symbol", name });
   const [m1, m2, m3] = ["m1", "m2", "m3"].map((n) => intern(ps, sym(n))) as [Term, Term, Term];
-  addOrder(ps, m1, m2);
-  addOrder(ps, m2, m3);
+  let prevm = ps.bot;
+  for (const t of [m1, m2, m3]) {
+    insertFreeMoment(ps, t, prevm, ps.top);
+    prevm = t;
+  }
   const put = (head: string, arg: string, l: Term, r: Term): void => {
     addTuple(ps, { terms: [sym(head), sym(arg), sym("id")] }, l, r);
   };

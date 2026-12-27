@@ -159,7 +159,7 @@ function line(a: RuleAtom, ctx: Ctx): string | null {
       return xs === ys && a.strict !== true ? null : `${xs} ${a.strict === true ? "<" : "≤"} ${ys}`;
     }
     case "AssertLt":
-      return `+ ${term(a.a, ctx)} < ${term(a.b, ctx)}`;
+      return `+ ${term(a.a, ctx)} < ${term(a.b, ctx)} < ${term(a.freshUpper, ctx)}`;
     case "Equal":
       if (a.lhs.tag === "Variable" && ctx.subst.has(a.lhs.name)) return null;
       return `${term(a.lhs, ctx)} = ${expr(a.rhs, ctx)}`;
@@ -183,8 +183,8 @@ function atomTerms(a: RuleAtom): Term[] {
   switch (a.tag) {
     case "Match":
     case "Emit": return [...a.atom.terms, a.l, a.r];
-    case "Le":
-    case "AssertLt": return [a.a, a.b];
+    case "Le": return [a.a, a.b];
+    case "AssertLt": return [a.a, a.b, a.freshUpper];
     case "Equal": return [a.lhs, ...exprTerms(a.rhs)];
     case "JsIterate": return a.args;
     case "AccMatch": return [...a.atom.terms, a.moment];

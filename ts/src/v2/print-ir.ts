@@ -96,7 +96,7 @@ export function renderRuleAtom(atom: RuleAtom): string {
     case "Le":
       return `Le ${renderTermRaw(atom.a)} ${atom.strict === true ? "<" : "<="} ${renderTermRaw(atom.b)}`;
     case "AssertLt":
-      return `AssertLt ${renderTermRaw(atom.a)} < ${renderTermRaw(atom.b)}`;
+      return `AssertLt ${renderTermRaw(atom.a)} < ${renderTermRaw(atom.b)} < ${renderTermRaw(atom.freshUpper)}`;
   }
 }
 

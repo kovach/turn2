@@ -1407,7 +1407,6 @@ function decomposeEmit(
       state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
       state.out.push({ tag: "Equal", lhs: rVar, rhs: SYM_TOP, span: a.span });
       state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
-      state.out.push({ tag: "AssertLt", a: lVar, b: XR, span: a.span });
       emitL = lVar;
       emitR = SYM_TOP;
       break;
@@ -1419,7 +1418,6 @@ function decomposeEmit(
       state.out.push({ tag: "Equal", lhs: rVar, rhs: momR, span: a.span });
       state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
       state.out.push({ tag: "AssertLt", a: lVar, b: rVar, freshUpper: XR, span: a.span });
-      state.out.push({ tag: "AssertLt", a: rVar, b: XR, span: a.span });
       emitL = lVar;
       emitR = rVar;
       break;
@@ -1436,7 +1434,6 @@ function decomposeEmit(
         state.out.push({ tag: "Equal", lhs: lVar, rhs: momL, span: a.span });
         state.out.push({ tag: "Equal", lhs: rVar, rhs: XR, span: a.span });
         state.out.push({ tag: "AssertLt", a: XL, b: lVar, freshUpper: XR, span: a.span });
-        state.out.push({ tag: "AssertLt", a: lVar, b: XR, span: a.span });
         emitL = lVar;
         emitR = XR;
         caretFresh = true;
@@ -1528,19 +1525,8 @@ function decomposeEmit(
   state.chain.push(rVar);
   state.essential.add(rName);
 
-  // Statically-reduced anchor update — no Max/Min atoms. The running
-  // anchor obeys `XL <= XR` on every live trail, with XL non-decreasing
-  // and XR non-increasing over the body. The AssertLt atoms above
-  // *impose* order edges (`evalAssertLt` calls `addOrder`), so after a
-  // fact emit `XL < lVar < XR` and after an episode `XL < lVar < rVar <
-  // XR` hold by construction; the `Max(XL, emitL)` / `Min(XR, emitR)`
-  // pair formerly emitted here could only ever pick `(lVar, XR)` resp.
-  // `(lVar, rVar)` (fact's emitR is `top`, so `Min(XR, top) = XR`).
-  // Their comparability check could never fail either: each lessEq fact
-  // above is a direct addOrder edge or involves the bot/top sentinels,
-  // which `lessThanTok` special-cases as universally comparable. The
-  // atoms were pure no-ops — don't re-add them defensively. The anchor
-  // (`^`) case advances the left endpoint unless marked exact.
+  // Fresh timestamps lie strictly inside the running window by construction.
+  // No closing edge or additional intersection is needed.
   switch (timing) {
     case "episode":
       // `~>p` continues after the episode: `max(XL, r)` is statically `r`

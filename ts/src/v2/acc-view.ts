@@ -3,8 +3,7 @@
 // render-output.ts (the moment inspector).
 //
 // The engine writes an acc relation's rows as point tuples at each settled
-// moment it is computed at — every one in eager mode, where something reads
-// it in demand mode (acc.ts) — so a value that holds for a while is stored
+// moment where something reads it (acc.ts), so a value that holds for a while is stored
 // once per moment. Nothing here changes that; these functions only fold the
 // repetition back up for display:
 //
@@ -83,10 +82,7 @@ interface Covers {
 // every moment without an asserted predecessor) and `top` too (every moment
 // without an asserted successor covers into it). Asserted
 // edges are not transitively reduced, so an edge `u → v` is dropped when
-// another asserted successor of `u` lies strictly below `v`. The asserted
-// order can contain cycles (moment-walk.ts `frontier`); mutually reachable
-// moments never drop each other's edges, and the Kahn pass appends whatever
-// a cycle strands in token order.
+// another asserted successor of `u` lies strictly below `v`.
 function momentCovers(store: Store): Covers {
   const toks: number[] = [];
   for (const tok of store.momentTerms.keys()) if (tok !== store.topTok) toks.push(tok);
@@ -111,7 +107,7 @@ function momentCovers(store: Store): Covers {
     const vs = [...out].filter((v) => succ.has(v)).sort((a, b) => a - b);
     for (const v of vs) {
       const redundant = vs.some((w) =>
-        w !== v && lessThan(store, term(w), term(v)) && !lessThan(store, term(v), term(w)));
+        w !== v && lessThan(store, term(w), term(v)));
       if (!redundant) link(u, v);
     }
   }
@@ -242,7 +238,7 @@ export interface AccSnapshotRelation {
   // An ordinary rule read this relation at this moment.
   consulted: boolean;
   // Where the rows come from: "run" — the run computed the relation here
-  // (`store.accComputed`; every relation in eager mode); "inspect" —
+  // (`store.accComputed`); "inspect" —
   // computed just now for the inspector (`accSnapshot`'s `inspect`), not
   // part of the run; "none" — not computed here (demand mode, nothing read
   // it), so `rows` / `gone` are empty.
@@ -270,11 +266,11 @@ function coverPreds(store: Store, tok: number): number[] {
   if (ps.length === 0) return [store.botTok];
   const term = (t: number): Term => store.momentTerms.get(t)!;
   return ps.filter((p) => !ps.some((q) =>
-    q !== p && lessThan(store, term(p), term(q)) && !lessThan(store, term(q), term(p))));
+    q !== p && lessThan(store, term(p), term(q))));
 }
 
 // The full acc state at one moment, every relation included (the inspector
-// ignores the timeline's per-relation visibility). In demand mode the run
+// ignores the timeline's per-relation visibility). The run
 // computes a relation only where something reads it; `inspect` (the fixpoint
 // result's `accAt`) fills in the others, here and at the predecessors the
 // diff is taken against, without touching the store.

@@ -26,9 +26,7 @@ export type MatchConstraint = "any" | "delta" | "old";
 // `lhs`; the other forms are computed from their (ground) arguments and the
 // result unifies against `lhs`. Pre-expand `Equal`s only carry plain Terms —
 // decomposition introduces the computed forms.
-//   Max / Min — the larger / smaller of `a`, `b` under the current moment
-//               order. Incomparable args fail relationally (the evaluator
-//               backtracks past the atom); never throws.
+//   Max / Min — join / meet, including for incomparable moments.
 //   JsCall    — call a user-defined `#js` function (lowered from a `@js(...)`
 //               term; see plans/v2-user-js-functions.md). `args` are decoded
 //               to JS values, the compiled body runs, and its return is
@@ -63,9 +61,9 @@ export function mapExpr(e: Expr, f: (t: Term) => Term): Expr {
 
 // Pre-expand source-side marker. Drives the desugaring rules in expand:
 //   match     -> Match + Le/Le/Max/Min (overlap with running anchor)
-//   episode   -> Equal/Equal + AssertLt*3 + Emit (anchor becomes (l, r)
+//   episode   -> Equal/Equal + AssertLt*2 + Emit (anchor becomes (l, r)
 //                statically; only matches emit Max/Min)
-//   fact      -> Equal + AssertLt*2 + Emit at (l, top) (anchor becomes
+//   fact      -> Equal + AssertLt + Emit at (l, top) (anchor becomes
 //                (l, XR) statically)
 //   anchor    -> fresh l, keep XR (except for internal exact emits)
 //   ask       -> point ask or named decision interval (_choose)
@@ -232,13 +230,10 @@ export type RuleAtom =
       strict?: boolean;
       span: Span;
     }
-  // Moment-order *insert*. Records the edge `a < b` (calls `addOrder`).
-  // Both ground.
+  // Insert b strictly inside the window (a, freshUpper). All terms ground.
   | {
       tag: "AssertLt";
-      // When b is fresh, its full window is (a, freshUpper). A final
-      // closing edge has no insertion of its own.
-      freshUpper?: Term;
+      freshUpper: Term;
       a: Term;
       b: Term;
       span: Span;

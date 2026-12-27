@@ -6,7 +6,7 @@
 //            for backtracking).
 //
 // All anchor manipulation (overlap testing, intersection via max/min,
-// fresh-moment construction, addOrder edges, sub-rule entry/exit) is done
+// fresh-moment construction, sub-rule entry/exit) is done
 // by explicit IR atoms emitted at expand time. The evaluator is a flat
 // dispatch over Match / Emit / Le / AssertLt / Max / Min / Equal.
 
@@ -17,15 +17,12 @@ import { hashconsTerm, type HashconsState } from "./hashcons.js";
 import type { Expr, JsDef, Rule, RuleAtom } from "./types.js";
 import { isTermExpr } from "./types.js";
 import {
-  addOrder,
   insertFreeMoment,
   addTuple,
   candidatesByHead,
   argIndexFor,
   argKey,
   candidatesByHeadAt,
-  comparable,
-  coneLe,
   demandAcc,
   internAtom,
   leastUpperBound,
@@ -34,7 +31,6 @@ import {
   latticeMax,
   latticeMin,
   tokenOf,
-  type MomentCone,
   type Store,
 } from "./store.js";
 import { costEnter, costExit, getOrCreateHead, siteFor, type SiteStats } from "./stats.js";
@@ -77,9 +73,6 @@ export interface AccEvalCtx {
   // Snapshot bound (store.ts `accWatermark`): stored-tuple matches see only
   // tuples with index below it. Absent = the whole store.
   tupleBound?: number;
-  // The computation's moment cone (store.ts `momentCone`): answers the
-  // `Le` checks against the acc moment without per-tuple closure walks.
-  cone?: MomentCone;
 }
 
 interface Ctx {
@@ -279,8 +272,7 @@ function evalAccMatch(
 
 // The head of an acc rule: hand one contribution to the acc handler. The
 // contribution's moment is the lub of the matched tuples' left endpoints
-// and matched acc rows' moments (`bot` for none; the handler substitutes
-// the moment being resolved if no lub exists). Firing identity = the ids
+// and matched acc rows' moments (`bot` for none). Firing identity = the ids
 // of the matched stored tuples.
 function evalAccContribute(
   a: Extract<RuleAtom, { tag: "AccContribute" }>,
@@ -293,8 +285,7 @@ function evalAccContribute(
   }
   const terms = a.terms.map((t) => hashconsTerm(substTerm(t, ctx.trail), ctx.store.hash));
   const moments = a.moments.map((t) => substTerm(t, ctx.trail));
-  const lub = leastUpperBound(ctx.store, moments);
-  const moment = lub ?? substTerm({ tag: "Variable", name: ACC_MOMENT_VAR }, ctx.trail);
+  const moment = leastUpperBound(ctx.store, moments);
   const firing = a.ids.map((t) => String(tokenOf(ctx.store, substTerm(t, ctx.trail)))).join("|");
   acc.contribute(a.relation, terms, moment, firing);
   next();
@@ -309,9 +300,7 @@ export const ACC_MOMENT_VAR = "_acc_m";
 export const ACC_AT_HEAD = "_acc-at";
 const SYM_ACC_ROW: Term = { tag: "Symbol", name: "*acc-row" };
 
-// Compute a non-Term `Expr` to a Term, or `null` for relational failure
-// (incomparable Max/Min args).
-function evalExpr(e: Exclude<Expr, Term>, ctx: Ctx): Term | null {
+function evalExpr(e: Exclude<Expr, Term>, ctx: Ctx): Term {
   switch (e.tag) {
     case "JsCall": {
       const args = e.args.map((t) => substTerm(t, ctx.trail)); // may contain Refs
@@ -327,20 +316,7 @@ function evalExpr(e: Exclude<Expr, Term>, ctx: Ctx): Term | null {
     case "Min": {
       const aT = substTerm(e.a, ctx.trail);
       const bT = substTerm(e.b, ctx.trail);
-      // Lattice mode (store.ts "Moment lattice"): never fails — the join /
-      // meet is a lattice-node moment when the args are incomparable.
-      if (ctx.store.lattice) {
-        return e.tag === "Max" ? latticeMax(ctx.store, aT, bT) : latticeMin(ctx.store, aT, bT);
-      }
-      // Incomparable args: relational failure (matches today's incomparable-
-      // anchor → failed-overlap behavior). The next iteration of the outer
-      // loop reaches a different candidate combination.
-      if (!comparable(ctx.store, aT, bT)) return null;
-      // Equal args (by hashcons token) trivially: pick aT.
-      const isMax = e.tag === "Max";
-      if (lessThan(ctx.store, aT, bT)) return isMax ? bT : aT;
-      // aT >= bT. (lessThan(b,a) or equal.)
-      return isMax ? aT : bT;
+      return e.tag === "Max" ? latticeMax(ctx.store, aT, bT) : latticeMin(ctx.store, aT, bT);
     }
   }
 }
@@ -351,7 +327,6 @@ function evalEqual(
   next: () => void,
 ): void {
   const rhs = isTermExpr(a.rhs) ? a.rhs : evalExpr(a.rhs, ctx);
-  if (rhs === null) return;
   const mark = trailLength(ctx.trail);
   // unifyTerms/bindable hashconses a computed `rhs` when binding `lhs`.
   if (unifyTerms(a.lhs, rhs, ctx.trail, ctx.store.hash)) {
@@ -582,26 +557,7 @@ function evalLe(
 ): void {
   const aT = substTerm(a.a, ctx.trail);
   const bT = substTerm(a.b, ctx.trail);
-  const aTok = tokenOf(ctx.store, aT);
-  const bTok = tokenOf(ctx.store, bT);
-  // Strict: a match whose window would shrink to a single point fails.
-  if (a.strict === true && aTok === bTok) return;
-  const cone = ctx.acc?.cone;
-  // Strict needs only `a ≠ b` on top of `≤`, checked above: `coneLe`
-  // answers `<` for distinct moments in both modes.
-  if (cone !== undefined) {
-    const le = coneLe(ctx.store, cone, aTok, bTok);
-    if (le !== undefined) {
-      if (le) next();
-      return;
-    }
-  }
-  if (a.strict === true) {
-    if (lessThan(ctx.store, aT, bT)) next();
-    return;
-  }
-  if (!comparable(ctx.store, aT, bT)) return;
-  if (lessEq(ctx.store, aT, bT)) next();
+  if (a.strict ? lessThan(ctx.store, aT, bT) : lessEq(ctx.store, aT, bT)) next();
 }
 
 function evalAssertLt(
@@ -611,21 +567,9 @@ function evalAssertLt(
 ): void {
   const aT = substTerm(a.a, ctx.trail);
   const bT = substTerm(a.b, ctx.trail);
-  // `top < x` / `x < bot` can never hold: the firing fails. Reached when the
-  // anchor's left end is `top` — e.g. after `>p` on a fact, whose interval
-  // never ends — and an emit tries to place a moment after it.
-  const aTok = tokenOf(ctx.store, aT);
-  const bTok = tokenOf(ctx.store, bT);
-  if (aTok === ctx.store.topTok || bTok === ctx.store.botTok) return;
-  if (ctx.store.free) {
-    // The upper edge is already implied by the clamp. A repeated firing
-    // reuses the same generator; no operation can extend an old order.
-    if (a.freshUpper) {
-      const upper = substTerm(a.freshUpper, ctx.trail);
-      if (!lessThan(ctx.store, aT, upper)) return;
-      insertFreeMoment(ctx.store, bT, aT, upper);
-    } else if (!lessThan(ctx.store, aT, bT)) return;
-  } else addOrder(ctx.store, aT, bT);
+  const upper = substTerm(a.freshUpper, ctx.trail);
+  if (!lessThan(ctx.store, aT, upper)) return;
+  insertFreeMoment(ctx.store, bT, aT, upper);
   next();
 }
 
