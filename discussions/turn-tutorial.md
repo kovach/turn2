@@ -344,8 +344,8 @@ bird X, ^flies X
 peng X, { flies X => ^swims X }
 ```
 
-`{p t1..tn => e}` reads: a `p` tuple matching `t1..tn` whose interval
-overlaps this rule's context is not asserted; `e` runs in its place, on the
+`{p t1..tn => e}` reads: a `p` tuple matching `t1..tn` whose **start** lies
+strictly inside this rule's context is not asserted; `e` runs in its place, on the
 tuple's interval, with the `ti`
 variables bound from the tuple. An empty right-hand side, `{ flies X => }`,
 just suppresses the tuple. Variables already bound earlier in the rule (here
@@ -354,7 +354,9 @@ replaced for a penguin `y` while `flies x` for another bird `x` in the same
 moment survives. Left-hand-side variables are local to the block; a `_`
 matches anything. The block must close on the same line and may not contain
 another exception. Tuples emitted outside the context, or not matching the
-pattern, pass through unchanged.
+pattern, pass through unchanged. A context starting simultaneously with,
+after, or independently of the proposal does not intercept it. Each emission
+is checked separately, even for identical arguments.
 
 ## Choices
 

@@ -74,20 +74,9 @@ export function expand(program: Program): Program {
 // The host rule never matches `p'` itself (a match would gate `;`
 // progression — the stall the watcher amendment removes). It broadcasts its
 // context with a plain `anchor p_ctx U..` emit; a generated watcher rule
-// joins that episode with `p'` tuples and sets the flag over the
-// intersection, which is exactly the interval the old inline recognition
-// produced. Exception LHS variables are therefore local to the exception,
-// except that prefix-bound ones travel through the ctx payload and re-unify
-// in the watcher (preserving their filter meaning).
-//
-// The flag `p_exn` is keyed by the intercepted tuple itself (the LHS terms
-// with wildcards freshened), never by transported context: the default rule
-// reads the flag for *its own* tuple, so two `p'` tuples sharing one moment
-// are intercepted independently, and the read always has every key column
-// bound (a free key column with no contributions yields no zero row, so a
-// wildcard-keyed default read silently never fires — the tuple-keyed-flags
-// plan). Context vars needed by the RHS are recovered in the exception rule
-// by re-joining the ctx tuple.
+// tests that the context strictly contains the proposal start. Its flag
+// identifies one proposal by row ID and transports the context bindings
+// for the replacement; defaults test only the ID, not the payload.
 
 type AtomRA = Extract<RuleAtom, { tag: "Atom" }>;
 type ExceptionRA = Extract<RuleAtom, { tag: "Exception" }>;
@@ -128,13 +117,8 @@ export function applyExceptions(program: Program): Program {
       }
       const tTerms = exc.left.terms.slice(1);
 
-      // 1. Flag key t° = t1..tn with each wildcard replaced by a fresh
-      // `_t<i>` variable (one running counter, pre-order), so the watcher
-      // can bind and re-emit the whole tuple. Ctx payload
-      // U = (vars(t1..tn) ∪ vars(e)) ∩ vars(prefix(R)) in prefix first-seen
-      // order: prefix-bound t-vars (Vt) ride it so the watcher re-unifies
-      // them with the tuple; prefix vars used by `e` ride it so the
-      // exception rule can recover them.
+      // Bind prefix variables used by the pattern or replacement in the
+      // context, so the watcher filters on shared variables.
       const prefixVars: string[] = [];
       collectPrefixVars(R.body, exc, new Set<string>(), prefixVars);
       const eVars = new Set<string>();
@@ -193,64 +177,38 @@ export function applyExceptions(program: Program): Program {
       usedRuleNames.add(exnRuleName);
       usedRuleNames.add(defaultRuleName);
 
-      // 5. Watcher rule: match p' t°.., (p_ctx U..), exact p_exn t°.. .
-      // The context is peeked, not intersected: the flag sits exactly on the
-      // intercepted tuple's interval whenever the context overlaps it, so
-      // the flag read at the tuple's start always sees it. (Requiring the
-      // context to be alive at the tuple's start was considered and
-      // rejected: under fresh-left `^` a context read from a sibling `^`
-      // fact starts at a moment incomparable to the tuple's —
-      // plans/v2-caret-fresh-left.md §5.2.)
+      // 5. Test the context at the proposal start. Bind the actual row ID
+      // even for two proposals with identical arguments and overlapping lives.
+      const proposalId: Term = { tag: "Variable", name: "_proposal" };
+      const prime: AtomRA = { tag: "Atom", marker: "match", proposalId,
+        atom: { terms: [sym(primeName), ...tFresh] }, span };
+      const flag = { terms: [sym(exnName), proposalId, ...vars(U)] };
       S.push({
-        name: watchRuleName,
-        span,
+        name: watchRuleName, span,
         body: [
-          { tag: "Atom", marker: "match", atom: { terms: [sym(primeName), ...tFresh] }, span },
-          { tag: "Sub", sequence: false, exceptionPeek: true, span, body: [
-            { tag: "Atom", marker: "match", atom: { terms: [sym(ctxName), ...vars(U)] }, span },
-          ] },
-          { tag: "Atom", marker: "anchor", exact: true, atom: { terms: [sym(exnName), ...tFresh] }, span } as AtomRA,
+          prime,
+          { tag: "Atom", marker: "match", atStart: true, atom: { terms: [sym(ctxName), ...vars(U)] }, span },
+          { tag: "Atom", marker: "anchor", exact: true, atom: flag, span },
         ],
       });
 
-      // 6. Exception rule: match p' t°.., p_exn t°.. (the flag is a plain
-      // tuple on the tuple's own interval, so this match is monotone),
-      // (p_ctx U..), e. The peeked ctx re-join binds the prefix vars `e`
-      // needs and re-checks Vt against the tuple. `e` runs on the tuple's
-      // interval. An empty RHS means bare suppression — the flag still
-      // gates the default rule, but there is no exception case to run.
+      // 6. The flag carries everything needed from the context. Its lifetime
+      // is exactly the proposal's, even if the context expires earlier.
       if (exc.right.length > 0) {
         S.push({
-          name: exnRuleName,
-          span,
-          body: [
-            { tag: "Atom", marker: "match", atom: { terms: [sym(primeName), ...tFresh] }, span },
-            { tag: "Atom", marker: "match", atom: { terms: [sym(exnName), ...tFresh] }, span },
-            { tag: "Sub", sequence: false, exceptionPeek: true, span, body: [
-              { tag: "Atom", marker: "match", atom: { terms: [sym(ctxName), ...vars(U)] }, span },
-            ] },
-            ...exc.right,
-          ],
+          name: exnRuleName, span,
+          body: [prime, { tag: "Atom", marker: "match", atom: flag, span }, ...exc.right],
         });
       }
 
-      // 7. Default rule: match p' W.., <exnCheck p_exn W..>, exact p W..
-      // (fresh W1..Wn). W is bound by the match. The check is answered by
-      // the exception-check handler (scheduler.ts) only after the inner
-      // loop is quiet — so every watcher that can flag this tuple has run,
-      // including for a tuple re-emitted at an already-settled moment by an
-      // earlier exception's default (chained exceptions on one `p`). It
-      // succeeds exactly when the tuple was not intercepted; the
-      // re-emission keeps the tuple's endpoints. Internal flags are not
-      // `#acc` rows: acc rows at a settled moment are frozen, which a chain
-      // would race (plans/v2-caret-fresh-left.md §5.2).
+      // 7. Suppress the default for any flag on this particular proposal.
       const W: Term[] = tTerms.map((_, i) => ({ tag: "Variable", name: `_w${i + 1}` }));
       const defaultRule: Rule = {
         name: defaultRuleName,
         span,
         body: [
-          { tag: "Atom", marker: "match", atom: { terms: [sym(primeName), ...W] }, span },
-          { tag: "Atom", marker: "match", exnCheck: true, atom: { terms: [sym(exnName), ...W] }, span },
+          { tag: "Atom", marker: "match", proposalId, atom: { terms: [sym(primeName), ...W] }, span },
+          { tag: "Atom", marker: "match", exnCheck: true, atom: { terms: [sym(exnName), proposalId] }, span },
           { tag: "Atom", marker: "anchor", exact: true, atom: { terms: [sym(p), ...W] }, span } as AtomRA,
         ],
       };
@@ -1070,7 +1028,7 @@ function decomposeBody(
         // assert XR < start < XR. Earlier emits in the group still stand.
         state.out.push({ tag: "Le", a: inner.XR, b: XR, strict: true, span: a.span });
         XL = inner.XR;
-      } else if (!a.exceptionPeek) {
+      } else {
         // Ordinary grouping (including dot sugar) is temporally transparent.
         XL = inner.XL;
         XR = inner.XR;
@@ -1200,9 +1158,9 @@ function decomposeMatch(
   state.chain.push(rVar);
   state.essential.add(rName);
 
-  // Append a trailing Wildcard so the Match unifies against stored tuples
-  // that carry the universal id slot (every Emit appends one).
-  const userMatchAtom: Atom = { terms: [...a.atom.terms, { tag: "Wildcard" }] };
+  // Ordinary matches ignore the universal ID; exception rules need it.
+  const userMatchAtom: Atom = { terms: [...a.atom.terms, a.proposalId ?? { tag: "Wildcard" }] };
+  if (a.proposalId) collectVarsTerm(a.proposalId, state);
 
   // Emit the Match itself.
   const constraint = (a as { constraint?: MatchConstraint }).constraint;
@@ -1219,6 +1177,13 @@ function decomposeMatch(
   if (a.rLit !== undefined) {
     state.out.push({ tag: "Equal", lhs: rVar, rhs: a.rLit, span: a.span });
     collectVarsTerm(a.rLit, state);
+  }
+
+  if (a.atStart) {
+    state.out.push({ tag: "Le", a: lVar, b: XL, strict: true, span: a.span });
+    state.out.push({ tag: "Le", a: XL, b: rVar, strict: true, span: a.span });
+    for (const t of a.atom.terms) collectVarsTerm(t, state);
+    return { XL, XR };
   }
 
   // `>p`: intersect the anchor with `[r_p, top]` instead of `[l_p, r_p]`.

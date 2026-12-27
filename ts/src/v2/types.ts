@@ -133,6 +133,10 @@ export type RuleAtom =
       // that no tuple of this (fully bound) flag pattern is alive at the
       // running anchor's start; then continue on the same anchor.
       exnCheck?: boolean;
+      // Internal: bind a proposal's universal row ID, or test an exception
+      // context strictly around the proposal start without changing scope.
+      proposalId?: Term;
+      atStart?: true;
       // `>p` / `~>p` ("after"): the rule continues after `p` ends. On a match
       // (`>p`), `p` is matched over `[right(p), top]` — the running anchor
       // becomes `(max(XL, r_p), XR)` after checking `r_p ≤ XR`; `p` itself
@@ -149,8 +153,6 @@ export type RuleAtom =
       tag: "Sub";
       body: RuleAtom[];
       sequence: boolean;
-      // Only generated exception watchers may restore the pre-match window.
-      exceptionPeek?: true;
       span: Span;
     }
   // Exception expression `{p t1..tn => e}` (plans/v2-exceptions.md).

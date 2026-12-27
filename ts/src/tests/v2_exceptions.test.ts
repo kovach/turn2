@@ -1,8 +1,8 @@
 // Tests for the exceptions transform (plans/v2-exceptions.md, amended by
 // plans/v2-exception-watchers.md and plans/v2-exception-tuple-keyed-flags.md):
 // `{p t1..tn => e}` desugars, before expansion, into a p→p' rename plus
-// watcher/exception/default rules gated by a bool flag relation keyed by
-// the intercepted tuple. The host rule only broadcasts its context
+// watcher/exception/default rules gated by a flag relation keyed by
+// the intercepted row ID. The host rule only broadcasts its context
 // (`anchor p_ctx U..`) — it never matches p', so exceptions don't gate
 // `;` progression and their LHS vars are local.
 //
@@ -136,8 +136,7 @@ ctx, ^p a
 // 4) V-scoping (intra-rule, different predicates) — structural. Watcher
 // shape: R broadcasts `anchor p_ctx U..`; the watcher joins ctx with p'
 // and sets the flag, keyed by the tuple. Prefix-bound LHS vars (X) and
-// e2's context var (Y) ride the ctx payload; the exn rule re-joins ctx to
-// recover Y. (The original plan's cross-exception V-scoping — e2 reading
+// e2's context var (Y) ride the ctx payload and are copied to the flag. (The original plan's cross-exception V-scoping — e2 reading
 // exc1's X — is retired by plans/v2-exception-watchers.md: LHS vars are
 // exception-local now.)
 {
@@ -163,39 +162,37 @@ ctx, ^p a
     "Atom[match] is2 ?_Y ?Y",
     "Atom[anchor,exact] _q_ctx1 ?Y",
   ], `r body:\n${render("r").join("\n")}`);
-  // The context is peeked; the flag lands exactly on the intercepted tuple,
+  // The context strictly contains the proposal start; the flag lands exactly on the intercepted tuple,
   // and the default waits on a handler-answered check
   // (plans/v2-caret-fresh-left.md §5.2).
   assert.deepEqual(render("r_watch1"), [
-    "Atom[match] _p_prime1 ?X",
-    "Sub (Atom[match] _p_ctx1 ?X)",
-    "Atom[anchor,exact] _p_exn1 ?X",
+    "Atom[match,id=?_proposal] _p_prime1 ?X",
+    "Atom[match,at-start] _p_ctx1 ?X",
+    "Atom[anchor,exact] _p_exn1 ?_proposal ?X",
   ]);
   assert.deepEqual(render("r_exn1"), [
-    "Atom[match] _p_prime1 ?X",
-    "Atom[match] _p_exn1 ?X",
-    "Sub (Atom[match] _p_ctx1 ?X)",
+    "Atom[match,id=?_proposal] _p_prime1 ?X",
+    "Atom[match] _p_exn1 ?_proposal ?X",
     "Atom[anchor] e1 ?X",
   ]);
   assert.deepEqual(render("r_default1"), [
-    "Atom[match] _p_prime1 ?_w1",
-    "Atom[match,check] _p_exn1 ?_w1",
+    "Atom[match,id=?_proposal] _p_prime1 ?_w1",
+    "Atom[match,check] _p_exn1 ?_proposal",
     "Atom[anchor,exact] p ?_w1",
   ]);
   assert.deepEqual(render("r_watch2"), [
-    "Atom[match] _q_prime1 ?Z",
-    "Sub (Atom[match] _q_ctx1 ?Y)",
-    "Atom[anchor,exact] _q_exn1 ?Z",
+    "Atom[match,id=?_proposal] _q_prime1 ?Z",
+    "Atom[match,at-start] _q_ctx1 ?Y",
+    "Atom[anchor,exact] _q_exn1 ?_proposal ?Y",
   ]);
   assert.deepEqual(render("r_exn2"), [
-    "Atom[match] _q_prime1 ?Z",
-    "Atom[match] _q_exn1 ?Z",
-    "Sub (Atom[match] _q_ctx1 ?Y)",
+    "Atom[match,id=?_proposal] _q_prime1 ?Z",
+    "Atom[match] _q_exn1 ?_proposal ?Y",
     "Atom[anchor] e2 ?Y ?Z",
   ]);
   assert.deepEqual(render("r_default2"), [
-    "Atom[match] _q_prime1 ?_w1",
-    "Atom[match,check] _q_exn1 ?_w1",
+    "Atom[match,id=?_proposal] _q_prime1 ?_w1",
+    "Atom[match,check] _q_exn1 ?_proposal",
     "Atom[anchor,exact] q ?_w1",
   ]);
   // The flags are plain internal tuples; no aggregate declarations remain.
@@ -250,20 +247,20 @@ ctx, ^q zv
     "Atom[match] is2 ?_Y ?Y",
     "Atom[anchor,exact] _move_ctx2 ?Y",
   ], `r body:\n${render("r").join("\n")}`);
-  // The LHS wildcard is freshened to `_t1` so the flag key is the whole tuple.
+  // The LHS wildcard is freshened to `_t1` for matching the proposal.
   assert.deepEqual(render("r_watch1"), [
-    "Atom[match] _move_prime1 ?X ?_t1",
-    "Sub (Atom[match] _move_ctx1 ?X)",
-    "Atom[anchor,exact] _move_exn1 ?X ?_t1",
+    "Atom[match,id=?_proposal] _move_prime1 ?X ?_t1",
+    "Atom[match,at-start] _move_ctx1 ?X",
+    "Atom[anchor,exact] _move_exn1 ?_proposal ?X",
   ]);
   assert.deepEqual(render("r_default1"), [
-    "Atom[match] _move_prime1 ?_w1 ?_w2",
-    "Atom[match,check] _move_exn1 ?_w1 ?_w2",
+    "Atom[match,id=?_proposal] _move_prime1 ?_w1 ?_w2",
+    "Atom[match,check] _move_exn1 ?_proposal",
     "Atom[anchor,exact] _move_prime2 ?_w1 ?_w2", // rewritten by exc2's step 3
   ], `r_default1:\n${render("r_default1").join("\n")}`);
   assert.deepEqual(render("r_default2"), [
-    "Atom[match] _move_prime2 ?_w1 ?_w2",
-    "Atom[match,check] _move_exn2 ?_w1 ?_w2",
+    "Atom[match,id=?_proposal] _move_prime2 ?_w1 ?_w2",
+    "Atom[match,check] _move_exn2 ?_proposal",
     "Atom[anchor,exact] move ?_w1 ?_w2",
   ]);
   console.log("PASS: same-predicate structural (worked example 2)");
@@ -402,22 +399,13 @@ ctx, ~p x y
 }
 
 // 9) Reduced misfits: exception as a plain body item in a dot-chain rule.
-// NOTE (characterization finding): the flag only intercepts a p' tuple when
-// the flag's interval CONTAINS the tuple's interval (aggregate candidates
-// are selected by containment, scheduler.ts aggregateOver). Seeding `tag`
-// *inside* ctx narrows R's anchor to [tag_m, ctx_r], the flag no longer
-// contains the p' interval, and the move leaks through the default. `tag`
-// is seeded before ctx so the flag spans the whole context. (Within that
-// containment, interception is per tuple by value: the flag is keyed by
-// the intercepted tuple — test 18.)
+// Establish play-card before the move, not independently of it.
 {
   const tuples = run(`
 +tag c1 misfits
   ~ctx
 
-ctx, ^play-card c1
-
-ctx, ^move c1 supply
+ctx, ^play-card c1, ^move c1 supply
 
 #def r
   ctx
@@ -564,16 +552,12 @@ ctx, ^move a b
   console.log("PASS: prefix-bound LHS var filters");
 }
 
-// 18) Same-moment discrimination (plans/v2-exception-tuple-keyed-flags.md):
-// two p' tuples in one moment; only the one matching the exception's
-// prefix-bound X is intercepted. The flag is keyed by the tuple, so the
-// default rule reads the flag for *its own* tuple.
+// 18) The prefix-bound X must discriminate between proposals.
 {
   const t1 = run(`
 ~setup
   ^bird x
-  ^bird y
-  ^peng y
+  ^peng y, ^bird y
 
 bird X, ^flies X
 
@@ -581,15 +565,13 @@ peng X, { flies X => }
 `);
   assert(t1.includes("flies x"), `'flies x' must survive: ${t1.join(" | ")}`);
   assert(!t1.includes("flies y"), `'flies y' should be suppressed: ${t1.join(" | ")}`);
-  assert(hasHead(t1, "_flies_exn1 y"), `flag for y not raised: ${t1.join(" | ")}`);
-  assert(!hasHead(t1, "_flies_exn1 x"), `flag for x must not be raised: ${t1.join(" | ")}`);
+  assert.equal(t1.filter(t => t.startsWith("_flies_exn1 ")).length, 1);
 
   // Non-empty RHS variant.
   const t2 = run(`
 ~setup
   ^bird x
-  ^bird y
-  ^peng y
+  ^peng y, ^bird y
 
 bird X, ^flies X
 
@@ -599,11 +581,10 @@ peng X, { flies X => ^swims X }
   assert(!t2.includes("flies y"), `'flies y' should be intercepted: ${t2.join(" | ")}`);
   assert(t2.includes("swims y"), `missing 'swims y': ${t2.join(" | ")}`);
   assert(!t2.includes("swims x"), `'swims x' must not fire: ${t2.join(" | ")}`);
-  console.log("PASS: same-moment discrimination");
+  console.log("PASS: per-proposal discrimination");
 }
 
-// 18b) Compound / constant LHS: the flag is keyed by the LHS *terms*, so a
-// constructor pattern or a constant discriminates within one moment.
+// 18b) Compound / constant LHS: only matching proposals are flagged.
 {
   const t1 = run(`
 ~setup
@@ -627,7 +608,7 @@ setup, { flies x => }
   console.log("PASS: compound / constant LHS");
 }
 
-// 18c) Wildcard LHS: the wildcard is freshened into the flag key, so each
+// 18c) Wildcard LHS: each
 // matching tuple gets its own flag and non-matching ones survive.
 {
   const tuples = run(`
@@ -660,8 +641,7 @@ ctx
 ~setup; ~later
 
 setup
-  ^ctx a
-  ^p x
+  ^ctx a, ^p x
 
 later, ^p y
 
@@ -771,8 +751,8 @@ s2, ^s3
   s3
   {p X => ^e X}
 `);
-  assert(t1.includes("e a"), `late flag (chain): missing 'e a': ${t1.join(" | ")}`);
-  assert(!t1.includes("p a"), `late flag (chain): premature default leaked 'p a': ${t1.join(" | ")}`);
+  // Derivation order does not make s3 temporally earlier than its sibling p.
+  assert(t1.includes("p a") && !t1.includes("e a"));
 
   // Acc-gated variant (formerly an `#agg saw -> bool` read): an `#acc`
   // read gates the host rule, so its context broadcast waits until ep2's
@@ -796,7 +776,7 @@ ep2, ^p a
   saw x
   {p X => ^e X}
 `);
-  assertExclusive(t2, "e a", "p a");
+  assert(t2.includes("e a") && !t2.includes("p a"));
   const aggOutcome = t2.includes("e a") ? "intercepted" : t2.includes("p a") ? "real (default won the tier race)" : "NEITHER";
   console.log(`CHAR 14 (agg-gated flag): ${aggOutcome}`);
 
@@ -817,6 +797,35 @@ ctx, ~mid
   const outcome = t3.includes("e a") ? "exception" : t3.includes("p a") ? "default" : "NEITHER";
   console.log(`CHAR 14 (partial overlap): ${outcome} fired`);
   console.log("PASS: flag scheduling (no premature default; exclusion holds)");
+}
+
+// Later evidence cannot intercept a proposal, even if it depends on that
+// proposal's default. Identical overlapping proposals have independent IDs.
+for (const lattice of [false, true]) {
+  const check = (src: string) => {
+    const { store, status } = runFixpoint(ok(src), 400, 5000, { lattice });
+    assert.equal(status.kind, "done");
+    return listTuples(store);
+  };
+  const late = check(`#acc seen : item
+p / seen yes
++p, ~early
+>early, seen yes, {p => early, +back}
+`);
+  assert(hasHead(late, "p") && !hasHead(late, "back") && !hasHead(late, "_p_exn1"));
+  // A persistent intercepted fact cannot suppress a later copy outside ctx.
+  const outside = check(`~ctx, +p a
+>ctx, +p a
+ctx, {p X => +replaced X}
+`);
+  assert.equal(outside.filter(t => t === "p a").length, 1);
+  assert.equal(outside.filter(t => t === "replaced a").length, 1);
+  const repeated = check(`+p a, ~ctx, +p a, +p a
+ctx, {p X => +replaced X}
+`);
+  assert.equal(repeated.filter(t => t === "p a").length, 1);
+  assert.equal(repeated.filter(t => t === "replaced a").length, 2);
+  assert.equal(new Set(repeated.filter(t => t.startsWith("_p_exn1 "))).size, 2);
 }
 
 // applyExceptions must not mutate its input: running one parsed program

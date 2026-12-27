@@ -62,7 +62,8 @@ export function renderRuleAtom(atom: RuleAtom): string {
       // Ask atoms show their actor annotation (plans/v2-choice-actors.md).
       const marker = (atom.marker === "ask" && atom.actor !== undefined
         ? `ask[${atom.actor}]`
-        : atom.marker) + (atom.after ? ",after" : "") + (atom.exact ? ",exact" : "") + (atom.negated ? ",not" : "") + (atom.exnCheck ? ",check" : "");
+        : atom.marker) + (atom.after ? ",after" : "") + (atom.exact ? ",exact" : "") + (atom.negated ? ",not" : "") + (atom.exnCheck ? ",check" : "")
+        + (atom.atStart ? ",at-start" : "") + (atom.proposalId ? `,id=${renderTermRaw(atom.proposalId)}` : "");
       return `Atom[${marker}] ${renderAtomRaw(atom.atom)}`;
     }
     case "Sub": {

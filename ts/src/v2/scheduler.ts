@@ -256,7 +256,8 @@ function answerExnWait(store: Store, w: ExnWait): boolean {
   let flagged = false;
   for (const idx of candidatesByHead(store, head.name)) {
     const c = store.tuples[idx]!;
-    if (c.atom.terms.length !== args.length + 2) continue; // head, args, id
+    // The flag may transport context bindings after its proposal ID.
+    if (c.atom.terms.length < args.length + 2) continue;
     if (!argToks.every((tok, i) => tokenOf(store, c.atom.terms[i + 1]!) === tok)) continue;
     if (!intervalContains(store, c.l, c.r, w.l, w.l)) continue;
     flagged = true;

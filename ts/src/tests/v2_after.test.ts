@@ -168,10 +168,10 @@ owner.(property), ~dot-result
   assert(lessThan(s, one(s, "inner").r, one(s, "following").l));
   const disjoint = run("~game, ~>early, ~late\ngame, (early), late, +impossible\n", lattice);
   assert.equal(rows(disjoint, "impossible").length, 0);
-  // The private exception watcher still sees an overlapping later context.
+  // An overlapping but later context cannot intercept.
   const exn = run("~a, +p x, ~ctx\nctx, {p x => +r x}\n", lattice);
-  assert.equal(rows(exn, "p").length, 0);
-  one(exn, "r");
+  one(exn, "p");
+  assert.equal(rows(exn, "r").length, 0);
 }
 
 // Even at bot, a caret advances the rule and cannot alter the snapshot it read.
