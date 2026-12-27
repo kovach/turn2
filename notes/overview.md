@@ -1,3 +1,7 @@
+# v2: work-driven scheduling for free-lattice time
+plan: plans/v2-work-driven-scheduler.md
+(proposed; follow-up to `discussions/implicit-moments.md` and `52f188e`)
+
 # v3: Turn compiled to episode procedures
 plan: plans/v3-procedural.md
 (implemented 26/10/13; design and corpus study in discussions/procedural-turn.md; code in ts/src/v3/, overview ts/src/v3/overview.md)
