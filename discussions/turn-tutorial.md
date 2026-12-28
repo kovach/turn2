@@ -307,6 +307,14 @@ at the start of `check` and asserts `+at extra here` in response, the extra
 occupant counts from the next moment on, not retroactively at `check`'s
 start.
 
+A derived row carries the join of **all** input moments for its key.
+A later, more expensive path can therefore make a distance newer for a
+subsequent `@last` without changing its value. In a cycle this can propagate
+back to the source. The moment describes the inputs considered, not when
+the winning path was found. `@last` itself forwards each maximal input
+with its original moment: if two updates are concurrent, a third update
+can still supersede just one of them.
+
 Shortest paths, in this style:
 
 ```

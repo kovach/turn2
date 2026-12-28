@@ -195,6 +195,69 @@ c, at me L, ^at-c L
   console.log("PASS: @last yields every incomparable maximal contribution");
 }
 
+{
+  // x and y are concurrent; z follows only x. Taking maxima per key
+  // then globally must still discard x, just as a single @last would.
+  const { store, status } = runFixpoint(ok(`
+#acc per-key : k @last
+#acc latest : @last
+put K V / per-key K V
+per-key _ V / latest V
+~game
+  ~setup; ~check
+setup, +put a x
+setup, put a x, +put b z
+setup, +put a y
+check, latest V, +result V
+`));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "result"), ["result y", "result z"]);
+}
+{
+  // A late, losing back edge advances a's group moment. It then flows
+  // around the cycle to b even though neither distance improves.
+  const { store, status } = runFixpoint(ok(`
+#js (add x y) { return x + y; }
+#acc distance : node @min-int
+#acc latest : @last
+source N / distance N 0
+distance A D, edge A B W / distance B @js(add D W)
+distance b D / latest D
+marker / latest old
+~game
+  ~first; ~middle; ~later; ~check
+first, +source a, +edge a b 1
+middle, +marker
+later, +edge b a 1
+check, latest X, +winner X
+`));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "winner"), ["winner 1"]);
+}
+{
+  // A later, worse input advances all rows of the key, including both
+  // tied arg-min winners, but never another key.
+  const { store, status } = runFixpoint(ok(`
+#acc cost : k @min
+#acc best : k @arg-min
+#acc latest : k @last
+bid K A N / cost K N
+bid K A N / best K (pair A N)
+cost K N / latest K N
+best K (pair A _) / latest K A
+marker / latest one old
+marker / latest two old
+~game
+  ~first; ~middle; ~later; ~check
+first, +bid one x z, +bid one y z, +bid two w z
+middle, +marker
+later, +bid one q (s z)
+check, latest K X, +result K X
+`));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "result"), ["result one x", "result one y", "result one z", "result two old"]);
+}
+
 // ===== 4) Count and threshold; keyless zero row ==============================
 {
   const src4 = `

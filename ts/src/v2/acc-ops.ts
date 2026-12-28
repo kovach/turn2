@@ -49,11 +49,10 @@ import type { Term } from "./term.js";
 import { sym } from "./term.js";
 import { hashconsTerm, refTagOf } from "./hashcons.js";
 import { getAggregator } from "./aggregators.js";
-import { leastUpperBound, lessEq, tokenOf, type Store } from "./store.js";
+import { lessEq, tokenOf, type Store } from "./store.js";
 
-// One readout entry: a value term for a row, and — when the op *selects*
-// among contributions — the lub of the selected contributions' moments.
-// `moment` omitted means "the lub of the whole group" (acc.ts fills it in).
+// Derived values inherit the join of all input moments (acc.ts).
+// Only @last forwards individual temporal maxima with their own moments.
 export interface AccReadout {
   value: Term;
   moment?: Term;
@@ -147,14 +146,14 @@ function renderShallow(t: Term, store: Store): string {
 interface NumCarrier { n: number; }
 
 // `@min` and `@min-int`: ∞ is `null`. Equal `n` means token-equal canonical terms, so no
-// spelling tie-break is needed; moments union.
-type MinCarrier = { n: number; term: Term; moments: Term[] } | null;
+// spelling tie-break is needed.
+type MinCarrier = { n: number; term: Term } | null;
 
 interface LastEntry { moment: Term; value: Term; }
 
 interface ArgMinCarrier {
   n: number; // Infinity for ∅
-  byA: Map<number, { pair: Term; moments: Term[] }>;
+  byA: Map<number, Term>;
 }
 
 // Drop every entry whose moment is strictly below another's; dedup by
@@ -204,22 +203,20 @@ const minOp: AccOpDef<MinCarrier> = {
   name: "min",
   arity: 1,
   column: true,
-  inject(value, moment, store, where) {
+  inject(value, _moment, store, where) {
     const n = natValue(value, store);
     if (n === null) throw domainError(where, "min", "a Peano nat (z / (s X))", value, store);
-    return { n, term: value, moments: [moment] };
+    return { n, term: value };
   },
   identity: null,
   combine(a, b) {
     if (a === null) return b;
     if (b === null) return a;
-    if (a.n < b.n) return a;
-    if (b.n < a.n) return b;
-    return { n: a.n, term: a.term, moments: [...a.moments, ...b.moments] };
+    return a.n <= b.n ? a : b;
   },
-  readout(a, store) {
+  readout(a) {
     if (a === null) return [];
-    return [{ value: a.term, moment: leastUpperBound(store, a.moments) }];
+    return [{ value: a.term }];
   },
   idempotent: true,
 };
@@ -229,10 +226,10 @@ const minOp: AccOpDef<MinCarrier> = {
 const minIntOp: AccOpDef<MinCarrier> = {
   ...minOp,
   name: "min-int",
-  inject(value, moment, store, where) {
+  inject(value, _moment, store, where) {
     const n = value.tag === "Symbol" && /^-?\d+$/.test(value.name) ? Number(value.name) : NaN;
     if (!Number.isSafeInteger(n)) throw domainError(where, "min-int", "a safe integer", value, store);
-    return { n, term: sym(String(n)), moments: [moment] };
+    return { n, term: sym(String(n)) };
   },
 };
 
@@ -251,7 +248,7 @@ const argMinOp: AccOpDef<ArgMinCarrier> = {
   name: "arg-min",
   arity: 1,
   column: true,
-  inject(value, moment, store, where) {
+  inject(value, _moment, store, where) {
     const k = kids(store, value);
     const bad = () => domainError(where, "arg-min", "a (pair A N) with N a Peano nat", value, store);
     if (k === null || k.length !== 3) throw bad();
@@ -259,8 +256,8 @@ const argMinOp: AccOpDef<ArgMinCarrier> = {
     if (h.tag !== "Symbol" || h.name !== "pair") throw bad();
     const n = natValue(k[2]!, store);
     if (n === null) throw bad();
-    const byA = new Map<number, { pair: Term; moments: Term[] }>();
-    byA.set(tokenOf(store, k[1]!), { pair: value, moments: [moment] });
+    const byA = new Map<number, Term>();
+    byA.set(tokenOf(store, k[1]!), value);
     return { n, byA };
   },
   identity: { n: Infinity, byA: new Map() },
@@ -268,18 +265,11 @@ const argMinOp: AccOpDef<ArgMinCarrier> = {
     if (a.n < b.n) return a;
     if (b.n < a.n) return b;
     if (a.n === Infinity) return a;
-    const byA = new Map(a.byA);
-    for (const [tok, e] of b.byA) {
-      const cur = byA.get(tok);
-      // Equal `n` and equal `A` means token-equal pairs; union the moments.
-      byA.set(tok, cur === undefined ? e : { pair: cur.pair, moments: [...cur.moments, ...e.moments] });
-    }
-    return { n: a.n, byA };
+    // Equal score and argument imply identical pairs.
+    return { n: a.n, byA: new Map([...a.byA, ...b.byA]) };
   },
-  readout(a, store) {
-    const out: AccReadout[] = [];
-    for (const e of a.byA.values()) out.push({ value: e.pair, moment: leastUpperBound(store, e.moments) });
-    return out;
+  readout(a) {
+    return Array.from(a.byA.values(), (value) => ({ value }));
   },
   idempotent: true,
 };

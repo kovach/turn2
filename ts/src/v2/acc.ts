@@ -306,7 +306,7 @@ function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): Ac
 }
 
 function rowSig(store: Store, r: AccRow): string {
-  // A tied minimum can advance the moment without changing the value.
+  // Even a losing contribution can advance the moment without changing the value.
   // Acc readers propagate that moment, and @last observes it.
   return [tokenOf(store, r.moment), ...r.terms.map((t) => tokenOf(store, t))].join("|");
 }
