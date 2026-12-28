@@ -289,17 +289,17 @@ function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): Ac
       acc = op.combine(acc, op.inject(v, c.moment, store, decl.relation), store);
     }
     const groupMoment = leastUpperBound(store, g.items.map((c) => c.moment));
-    for (const r of op.readout(acc, store)) {
+    for (const value of op.readout(acc, store)) {
       const terms: Term[] = [];
       let vi = 0;
       for (let i = 0; i < decl.columns.length; i++) {
         if (i === decl.aggIndex) {
-          if (op.column) terms.push(hashconsTerm(r.value, store.hash));
+          if (op.column) terms.push(hashconsTerm(value, store.hash));
         } else {
           terms.push(g.key[vi++]!);
         }
       }
-      out.push({ terms, moment: r.moment ?? groupMoment });
+      out.push({ terms, moment: groupMoment });
     }
   }
   return out;

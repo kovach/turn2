@@ -196,9 +196,11 @@ c, at me L, ^at-c L
 }
 
 {
-  // x and y are concurrent; z follows only x. Taking maxima per key
-  // then globally must still discard x, just as a single @last would.
+  // z follows x but not y. Grouping x and y first gives both their
+  // joint moment, incomparable with z. A direct @last still drops x.
   const { store, status } = runFixpoint(ok(`
+#acc direct : @last
+put _ V / direct V
 #acc per-key : k @last
 #acc latest : @last
 put K V / per-key K V
@@ -209,9 +211,26 @@ setup, +put a x
 setup, put a x, +put b z
 setup, +put a y
 check, latest V, +result V
+check, direct V, +flat V
 `));
   assert.equal(status.kind, "done");
-  assert.deepEqual(withHead(store, "result"), ["result y", "result z"]);
+  assert.deepEqual(withHead(store, "result"), ["result x", "result y", "result z"]);
+  assert.deepEqual(withHead(store, "flat"), ["flat y", "flat z"]);
+}
+{
+  const { store, status } = runFixpoint(ok(`
+#acc latest : @last
+#acc size : @count
+put V / latest V
+latest _ / size ()
+~game
+  ~setup; ~check
+setup, +put x
+setup, +put x
+check, size N, +result N
+`));
+  assert.equal(status.kind, "done");
+  assert.deepEqual(withHead(store, "result"), ["result (s z)"]);
 }
 {
   // A late, losing back edge advances a's group moment. It then flows
@@ -564,7 +583,7 @@ hit me 3, hit me 4, damage me N, +total N
     bool: { ok: [[V(atom()), m1], [V(atom()), m2], [V(atom()), j]], bad: [] },
   };
   const sig = (def: AccOpDef<unknown>, x: unknown): string =>
-    def.readout(x, s).map((r) => `${tokenOf(s, intern(s, r.value))}@${r.moment === undefined ? "-" : tokenOf(s, r.moment)}`).sort().join(",");
+    def.readout(x, s).map((r) => tokenOf(s, intern(s, r))).sort().join(",");
   for (const name of Object.keys(ACC_OPS)) {
     const def = accOp(name, true)!;
     const smp = samples[name];
@@ -588,8 +607,8 @@ hit me 3, hit me 4, damage me N, +total N
     assert.equal(sig(def, def.combine(x, x, s)) === sig(def, x), def.idempotent, `${name}: idempotent flag`);
     // readout of the identity: empty or the documented zero
     const zero = def.readout(def.identity, s);
-    if (name === "sum") assert.deepEqual(zero.map((r) => rt(s, r.value)), ["0"]);
-    else if (name === "count") assert.deepEqual(zero.map((r) => rt(s, r.value)), ["z"]);
+    if (name === "sum") assert.deepEqual(zero.map((r) => rt(s, r)), ["0"]);
+    else if (name === "count") assert.deepEqual(zero.map((r) => rt(s, r)), ["z"]);
     else assert.deepEqual(zero, []);
     // domain errors
     for (const b of smp.bad) assert.throws(() => def.inject(b, m1, s, "law"), /expects/, `${name}: rejects ${rt(s, b)}`);

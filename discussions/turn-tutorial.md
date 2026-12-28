@@ -294,7 +294,7 @@ The ops, and what a key's rows look like:
 | `@count` | `()` | one, a Peano nat `(s (s z))` | not meaningful |
 | `@min` | a Peano nat | one, the least | fine (shortest paths) |
 | `@min-int` | a safe integer (`3`, `-7`) | one, the least | weighted shortest paths |
-| `@last` | any term | one per temporally latest contribution | fine |
+| `@last` | any term | one per distinct temporally latest value | fine |
 | `@arg-min` | `(pair A N)`, `N` Peano | one `(pair A Nmin)` per `A` attaining the least `N` | fine |
 | *(no `@`)* | nothing extra | the key is present or absent | fine (reachability) |
 
@@ -311,9 +311,12 @@ A derived row carries the join of **all** input moments for its key.
 A later, more expensive path can therefore make a distance newer for a
 subsequent `@last` without changing its value. In a cycle this can propagate
 back to the source. The moment describes the inputs considered, not when
-the winning path was found. `@last` itself forwards each maximal input
-with its original moment: if two updates are concurrent, a third update
-can still supersede just one of them.
+the winning path was found. `@last` uses input moments to choose the latest
+values, then assigns them all the same group moment. So if `x` and `y`
+are concurrent updates to one key and `z` updates another key after `x`
+but concurrently with `y`, a global `@last` gives `y` and `z`. Taking
+`@last` per key first and then globally gives all three: `x` now shares
+`y`'s group moment, which is incomparable with `z`'s.
 
 Shortest paths, in this style:
 

@@ -19,7 +19,7 @@
 //   | idempotent   | no   | no     | yes       | yes                     | yes                | yes              |
 //
 // Single- vs multi-valued is a property of ρ, not of the op: `@last` and
-// `@arg-min` are monoids on sets whose ρ is the identity, so a key gets zero
+// `@arg-min` are monoids on sets whose ρ projects distinct values, so a key gets zero
 // or more rows. Identities without a term (`∞`, `false`) read out as ∅. A
 // keyless relation's zero row is `ρ(e)`. Idempotent ⊕ gives a semilattice;
 // least-fixpoint reasoning also requires monotone recursive rules.
@@ -51,13 +51,6 @@ import { hashconsTerm, refTagOf } from "./hashcons.js";
 import { getAggregator } from "./aggregators.js";
 import { lessEq, tokenOf, type Store } from "./store.js";
 
-// Derived values inherit the join of all input moments (acc.ts).
-// Only @last forwards individual temporal maxima with their own moments.
-export interface AccReadout {
-  value: Term;
-  moment?: Term;
-}
-
 export interface AccOpDef<M> {
   // The `@name` used in declarations and head wrappers.
   name: string;
@@ -74,8 +67,8 @@ export interface AccOpDef<M> {
   identity: M;
   // ⊕: associative and commutative; canonical on ties.
   combine(a: M, b: M, store: Store): M;
-  // ρ.
-  readout(a: M, store: Store): AccReadout[];
+  // ρ returns distinct values. acc.ts assigns the group moment to each.
+  readout(a: M, store: Store): Term[];
   // a ⊕ a = a.
   idempotent: boolean;
   // Not nameable as `@name` in source (boolean).
@@ -184,7 +177,7 @@ const sumOp: AccOpDef<NumCarrier> = {
   },
   identity: { n: 0 },
   combine(a, b) { return { n: a.n + b.n }; },
-  readout(a) { return [{ value: sym(String(a.n)) }]; },
+  readout(a) { return [sym(String(a.n))]; },
   idempotent: false,
 };
 
@@ -195,7 +188,7 @@ const countOp: AccOpDef<NumCarrier> = {
   inject() { return { n: 1 }; },
   identity: { n: 0 },
   combine(a, b) { return { n: a.n + b.n }; },
-  readout(a) { return [{ value: peano(a.n) }]; },
+  readout(a) { return [peano(a.n)]; },
   idempotent: false,
 };
 
@@ -216,7 +209,7 @@ const minOp: AccOpDef<MinCarrier> = {
   },
   readout(a) {
     if (a === null) return [];
-    return [{ value: a.term }];
+    return [a.term];
   },
   idempotent: true,
 };
@@ -240,7 +233,11 @@ const lastOp: AccOpDef<LastEntry[]> = {
   inject(value, moment) { return [{ moment, value }]; },
   identity: [],
   combine(a, b, store) { return antichain(store, [...a, ...b]); },
-  readout(a) { return a.map((e) => ({ value: e.value, moment: e.moment })); },
+  readout(a, store) {
+    // Concurrent maxima can agree. Project away their individual moments
+    // only after selection, so an equal value produces just one row.
+    return [...new Map(a.map(e => [tokenOf(store, e.value), e.value])).values()];
+  },
   idempotent: true,
 };
 
@@ -269,7 +266,7 @@ const argMinOp: AccOpDef<ArgMinCarrier> = {
     return { n: a.n, byA: new Map([...a.byA, ...b.byA]) };
   },
   readout(a) {
-    return Array.from(a.byA.values(), (value) => ({ value }));
+    return Array.from(a.byA.values());
   },
   idempotent: true,
 };
@@ -281,7 +278,7 @@ const boolOp: AccOpDef<boolean> = {
   inject() { return true; },
   identity: false,
   combine(a, b) { return a || b; },
-  readout(a) { return a ? [{ value: UNIT }] : []; },
+  readout(a) { return a ? [UNIT] : []; },
   idempotent: true,
   internal: true,
 };
