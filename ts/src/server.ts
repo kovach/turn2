@@ -1,3 +1,5 @@
+import { canWrite } from "./writers.js";
+import { createHash } from "node:crypto";
 import { powerCards } from "./si-cards.js";
 import * as http from "http";
 import * as fs from "fs";
@@ -16,12 +18,18 @@ const v2Dirs = [path.join(ROOT, "data", "v2")];
 // `data/v2/tests` is always one (the engine's own scenarios, e.g. for ttt.t).
 const testDirs: string[] = [path.join(ROOT, "data", "v2", "tests")];
 let port = 3000;
-let readOnly = false;
+let mode: "ro" | "rw" | "exe-auth" = "ro";
+let modeSet = false;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--v2-data" && args[i + 1]) v2Dirs.push(path.resolve(args[++i]!));
   if (args[i] === "--v2-tests" && args[i + 1]) testDirs.push(path.resolve(args[++i]!));
   if (args[i] === "--port" && args[i + 1]) port = parseInt(args[++i]!, 10);
-  if (args[i] === "--read-only") readOnly = true;
+  const arg = args[i];
+  if (arg === "--read-only" || arg === "--rw" || arg === "--exe-auth") {
+    if (modeSet) throw new Error("Choose only one of --read-only, --rw, --exe-auth");
+    modeSet = true;
+    mode = arg === "--rw" ? "rw" : arg === "--exe-auth" ? "exe-auth" : "ro";
+  }
 }
 
 v2Dirs.push(...testDirs);
@@ -71,10 +79,21 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 const pages = new Map([["/", "index.html"], ["/index.html", "index.html"], ["/links", "links.html"],
     ["/cards", "cards.html"], ["/cards.html", "cards.html"], ["/cards.js", "cards.js"]]);
 
+function revision(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   const { pathname } = url;
   const method = req.method ?? "GET";
+
+  const allowed = () => canWrite(mode, req.headers["x-exedev-email"]);
+  if (pathname === "/api/permissions" && method === "GET") {
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, 200, { canWrite: await allowed() });
+    return;
+  }
 
   if (pathname === "/api/v2-tests" && method === "GET") {
     sendJson(res, 200, { tests: scenarioFiles() });
@@ -156,15 +175,23 @@ const server = http.createServer(async (req, res) => {
     if (method === "GET") {
       try {
         const content = fs.readFileSync(filePath, "utf8");
-        sendJson(res, 200, { content });
+        sendJson(res, 200, { content, revision: revision(content) });
       } catch { sendJson(res, 404, { error: "not found" }); }
       return;
     }
     if (method === "PUT") {
-      if (readOnly) { sendJson(res, 403, { error: "read-only" }); return; }
+      if (!await allowed()) { sendJson(res, 403, { error: "read-only" }); return; }
       try {
-        fs.writeFileSync(filePath, await readBody(req), "utf8");
-        sendJson(res, 200, { ok: true });
+        const content = await readBody(req);
+        // Check after reading the body, without yielding between check and write.
+        const existing = findV2(name);
+        const current = existing ? revision(fs.readFileSync(existing, "utf8")) : "new";
+        if (req.headers["x-turn-revision"] !== current) {
+          sendJson(res, 409, { error: "remote changed", revision: current });
+          return;
+        }
+        fs.writeFileSync(existing ?? path.join(v2Dirs[0]!, name), content, "utf8");
+        sendJson(res, 200, { ok: true, revision: revision(content) });
       } catch { sendJson(res, 500, { error: "write error" }); }
       return;
     }
@@ -198,9 +225,9 @@ const server = http.createServer(async (req, res) => {
   res.end("Not found");
 });
 
-server.listen(port, () => {
+server.listen(port, mode === "ro" ? undefined : "127.0.0.1", () => {
   console.log(`Slide  http://localhost:${port}`);
   console.log(`v2     ${v2Dirs.join(", ")}`);
   if (testDirs.length > 0) console.log(`tests  ${testDirs.join(", ")}`);
-  if (readOnly) console.log(`Mode   read-only (file writes disabled)`);
+  console.log(`Mode   ${mode}`);
 });

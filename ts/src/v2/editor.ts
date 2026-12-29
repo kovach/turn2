@@ -2,7 +2,7 @@ import { partialTokenAt, suggestionsFor } from "./autocomplete.js";
 import { applyRename, renameError, renameOccurrences, renameTargetAt, type RenameTarget } from "./rename.js";
 import { highlightLine as hlLine, type HlToken } from "./highlight.js";
 
-export type SaveBackend = "none" | "server" | "url-param";
+export type SaveBackend = "none" | "url-param";
 
 export interface EditorOptions {
   host?: HTMLElement;
@@ -886,14 +886,6 @@ export class Editor {
       url.searchParams.set(target, b64UrlEncode(this.ta.value));
       window.history.replaceState(null, "", url.toString());
       return;
-    }
-    if (this.opts.saveBackend === "server") {
-      const name = this.opts.saveTarget;
-      if (!name) return;
-      void fetch(`/api/v2-file/${encodeURIComponent(name)}`, {
-        method: "PUT",
-        body: this.ta.value,
-      });
     }
   }
 

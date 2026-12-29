@@ -351,17 +351,17 @@ Episodes listed in `opts.collapsed` render collapsed: episodes contained in a co
 
 # editor.ts
 
-A self-contained code-editor wrapper around a `<textarea>` that adds a line-number gutter, smart editing keybindings (indent/dedent, auto-indent on Enter, smart Home/Delete), auto-grow, a freeze (read-only) mode, an optional symbol/variable completion overlay, a line-highlight overlay + caret helpers for source ↔ output linking, and debounced autosave to either a URL query param or a server endpoint. All edits go through `execCommand("insertText")` so native undo and input events keep working.
+A self-contained code-editor wrapper around a `<textarea>` that adds a line-number gutter, smart editing keybindings (indent/dedent, auto-indent on Enter, smart Home/Delete), auto-grow, a freeze (read-only) mode, an optional symbol/variable completion overlay, a line-highlight overlay + caret helpers for source ↔ output linking, and debounced autosave to a URL query param. All edits go through `execCommand("insertText")` so native undo and input events keep working.
 
 **Key terms:**
 - `Editor` — textarea wrapper adding a line-number gutter, smart-edit keybindings, auto-grow, freeze mode, autocomplete, and autosave
-- `SaveBackend` — autosave target: `none` | `server` | `url-param`
+- `SaveBackend` — autosave target: `none` | `url-param`
 - `setFrozen` — read-only mode toggle
 - smart editing — indent/dedent, auto-indent on Enter, smart Home/Delete, all via `execCommand` so native undo works
 - `enableAutocomplete` — opt-in flag (on for index-v2, off for pres) for the completion overlay; logic lives in `autocomplete.ts`
 - caret mirror — off-screen div replicating textarea metrics to position the completion box at the cursor
 - `enableContextMenu` — opt-in flag (on for index-v2, off for pres) for the right-click code-action menu (`.editor-menu`); Shift+right-click falls through to the browser menu. Its one action today is rename (logic in `rename.ts`): it acts on the caret, which the browser has already moved to the click point on the right-button mousedown; the menu swaps to a name input showing the occurrence count and `renameError`, and Enter applies every occurrence as one `execCommand` edit spanning first..last, so a single undo reverts it
-- `scheduleSave` — debounced (400ms) autosave to a URL param or server endpoint
+- `scheduleSave` — debounced (400ms) autosave to a URL param
 - `highlightLine` / `highlightRange` / `clearHighlight` / `focusLine` / `caretLine` / `caretPos` — highlight overlay (full line, or a column range mapped col → px off a hidden monospace probe) and caret helpers used by `source-link.ts`
 - `syntaxHighlight` / `setMarks` / `EditorMark` — opt-in syntax highlighting (highlight.ts): a `<pre class="editor-hl">` laid exactly over the textarea, which sits above it with transparent text so only its caret and selection show; one block row per line (rows take the gutter rows' measured height — a row's own line box can be a fraction of a pixel taller, which drifts over a long file), rewritten only when its text, incoming `#js` state or marks change; `setMarks` paints column ranges behind the text (the rule browser's use marks)
 - `firstLine` / `setFirstLine` / `refresh` — gutter numbering offset (a rule-browser card shows the file's line numbers for its slice); `refresh` re-measures an auto-grown editor after it was attached (its height is 0 while detached)
@@ -487,3 +487,11 @@ Grid packing for the default display, store-free and DOM-free so it can be teste
 - `longestPathDepths` — memoized DFS over predecessors; on a cycle reports `cycle: true` and flat depths
 - `siblingEdges` — drops self-edges and edges naming non-members, so callers may pass a superset
 - `isTrivialLayout` — single-cell test; the caller's signal to skip the grid entirely
+
+### Editor drafts and server access
+
+Run `./watch.sh 5174` from `ts/` for read-only remote files (also the default for `src/server.ts`). `--rw` (legacy watch argument `rw`) permits writes without authentication, for trusted local use only. Both modes work without exe.dev. Never forward an unauthenticated writable port to untrusted users.
+
+Use `./watch.sh 5174 --exe-auth` behind the exe.dev proxy instead. The server checks `X-ExeDev-Email` against the Reflection owner and optional comma-separated writers on a VM comment line such as `turn-writers: alice@example.org,bob@example.org`. Reflection results are cached for 60 seconds; missing identity or lookup failures deny writes. Only trusted clients should have direct access to the loopback listener or permission to edit VM metadata.
+
+Named files autosave to browser localStorage (`v2-draft:<filename>`), not the server. Discard draft reloads the remote file. Only writers see Save to remote. PUT requires `X-Turn-Revision` from the file GET (`new` for missing files); a conflict requires confirmation before retrying. Playground links still store edits in the URL.

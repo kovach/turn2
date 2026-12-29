@@ -172,20 +172,25 @@ let lastStore: Store | null = null;
 // the editor's live-value notes (plans/v2-live-values-in-editor.md).
 let lastRules: Rule[] = [];
 
-// Server-sync state. `loadedFile` is non-null after `bootstrap` successfully
-// fetches a file from the server; subsequent edits are written back to it
-// via a debounced PUT. Failure to PUT just shows in the status line — we
-// don't gate further edits on it.
+// Only explicit saves go to the server. A draft remembers the revision it
+// started from, even across reloads, so it can't silently clobber newer work.
 let loadedFile: string | null = null;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let saveStatus: "idle" | "pending" | "saving" | "error" = "idle";
+let remoteText = "";
+let remoteRevision = "new";
+let draftRevision = "new";
+let canWrite = false;
+let saving = false;
+let storageFailed = false;
+let saveMessage = "";
+const saveButton = document.getElementById("save-remote") as HTMLButtonElement;
+const discardButton = document.getElementById("discard-draft") as HTMLButtonElement;
+const draftStatus = document.getElementById("draft-status")!;
+const draftKey = () => `v2-draft:${loadedFile}`;
 
 // Playground mode: when the page is loaded at /playground (or /v2/playground), the source is
 // read from / written to the `?code=` URL param (URL-safe base64). No server
 // PUTs happen; the textarea state lives entirely in the URL so it's shareable.
 const playgroundMode = window.location.pathname === "/playground" || window.location.pathname === "/v2/playground";
-
-const SAVE_DEBOUNCE_MS = 400;
 
 function b64UrlEncode(s: string): string {
   const bytes = new TextEncoder().encode(s);
@@ -210,40 +215,102 @@ function updatePlaygroundUrl(): void {
   window.history.replaceState(null, "", url.toString());
 }
 
-function schedulePut(): void {
-  if (loadedFile === null) return;
-  if (saveTimer !== null) clearTimeout(saveTimer);
-  saveStatus = "pending";
-  refreshFileName();
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    void putCurrentFile();
-  }, SAVE_DEBOUNCE_MS);
+function renderDraft(): void {
+  if (!loadedFile) return;
+  const dirty = sourceEl.value !== remoteText;
+  saveButton.hidden = !canWrite;
+  saveButton.disabled = saving || !dirty;
+  discardButton.hidden = !dirty;
+  discardButton.disabled = saving;
+  const parts = [];
+  if (!canWrite) parts.push("Remote read-only");
+  if (storageFailed) parts.push("Local storage unavailable");
+  else if (dirty) parts.push("Saved locally");
+  if (draftRevision !== remoteRevision) parts.push("Remote changed");
+  if (saving) parts.push("Saving…");
+  else if (saveMessage) parts.push(saveMessage);
+  draftStatus.textContent = parts.join(" · ");
+  draftStatus.classList.toggle("error", storageFailed || saveMessage === "Remote save failed");
 }
 
-async function putCurrentFile(): Promise<void> {
-  if (loadedFile === null) return;
-  const file = loadedFile;
-  const content = sourceEl.value;
-  saveStatus = "saving";
-  refreshFileName();
+function storeDraft(): void {
+  if (!loadedFile) return;
+  const text = sourceEl.value;
+  if (text === remoteText) draftRevision = remoteRevision;
   try {
-    const res = await fetch(`/api/v2-file/${encodeURIComponent(file)}`, {
-      method: "PUT",
-      body: content,
-    });
-    saveStatus = res.ok ? "idle" : "error";
-  } catch {
-    saveStatus = "error";
-  }
-  refreshFileName();
+    if (text === remoteText) localStorage.removeItem(draftKey());
+    else localStorage.setItem(draftKey(), JSON.stringify({ text, revision: draftRevision }));
+    storageFailed = false;
+  } catch { storageFailed = true; }
+  renderDraft();
 }
 
-function refreshFileName(): void {
-  // Re-derive display directive from current source so updates from PUT
-  // completion don't drop the "display: ..." suffix.
-  updateFileNameDisplay(parseDisplayDirective(sourceEl.value));
+function restoreDraft(): void {
+  draftRevision = remoteRevision;
+  try {
+    const raw = localStorage.getItem(draftKey());
+    if (raw !== null) {
+      const draft = JSON.parse(raw);
+      if (typeof draft.text === "string" && typeof draft.revision === "string") {
+        if (draft.text === remoteText) localStorage.removeItem(draftKey());
+        else {
+          editor.value = draft.text;
+          draftRevision = draft.revision;
+        }
+      }
+    }
+  } catch { storageFailed = true; }
+  renderDraft();
 }
+
+async function refreshPermissions(): Promise<void> {
+  try {
+    const res = await fetch("/api/permissions", { cache: "no-store" });
+    canWrite = res.ok && (await res.json()).canWrite === true;
+  } catch { canWrite = false; }
+  renderDraft();
+}
+
+discardButton.addEventListener("click", () => {
+  if (saving || !confirm("Discard local edits and reload the remote file?")) return;
+  try { localStorage.removeItem(draftKey()); }
+  catch { storageFailed = true; renderDraft(); return; }
+  location.reload();
+});
+
+saveButton.addEventListener("click", async () => {
+  if (!canWrite || saving || !loadedFile || sourceEl.value === remoteText) return;
+  const url = `/api/v2-file/${encodeURIComponent(loadedFile)}`;
+  const content = sourceEl.value;
+  const put = (revision: string) => fetch(url, {
+    method: "PUT", headers: { "X-Turn-Revision": revision }, body: content,
+  });
+  saving = true;
+  saveMessage = "";
+  renderDraft();
+  try {
+    let res = await put(draftRevision);
+    if (res.status === 409) {
+      const { revision } = await res.json();
+      if (!confirm(`${loadedFile} changed on the server. Overwrite the newer remote version with your draft?`)) {
+        saveMessage = "Remote save cancelled";
+        return;
+      }
+      res = await put(revision);
+    }
+    if (res.status === 403) canWrite = false;
+    if (!res.ok) throw new Error("Save rejected");
+    remoteRevision = draftRevision = (await res.json()).revision;
+    remoteText = content;
+    if (sourceEl.value === content) saveMessage = "Saved to remote";
+    storeDraft(); // Keep edits made while this request was in flight.
+  } catch {
+    saveMessage = "Remote save failed";
+  } finally {
+    saving = false;
+    renderDraft();
+  }
+});
 
 function addStyles(css: string): void {
   if (injectedStyles.has(css)) return;
@@ -385,19 +452,10 @@ function updateStale(): void {
   statusEl.textContent = stale ? `${statusText} · edited, Ctrl+Enter to run` : statusText;
 }
 
-function saveMarker(): string {
-  switch (saveStatus) {
-    case "idle":    return "·";
-    case "pending": return "~";
-    case "saving":  return "↑";
-    case "error":   return "✗";
-  }
-}
-
 function updateFileNameDisplay(displayName: string | null): void {
   const parts: string[] = [];
   if (playgroundMode) parts.push("(playground)");
-  else if (loadedFile !== null) parts.push(`${loadedFile} ${saveMarker()}`);
+  else if (loadedFile !== null) parts.push(loadedFile);
   else parts.push("(detached)");
   if (displayName) parts.push(`display: ${displayName}`);
   fileNameEl.textContent = parts.join("  ");
@@ -975,7 +1033,7 @@ sourceEl.addEventListener("input", () => {
   updateStale();
   scheduleRulesRefresh();
   if (playgroundMode) updatePlaygroundUrl();
-  else schedulePut();
+  else { saveMessage = ""; storeDraft(); }
   updateCursorLine();
 });
 
@@ -1095,18 +1153,23 @@ async function bootstrap(): Promise<void> {
     const fileParam = new URL(window.location.href).searchParams.get("file");
     const requested = fileParam && fileParam.length > 0 ? fileParam : "ttt.t";
     const name = requested.endsWith(".t") ? requested : `${requested}.t`;
+    sourceEl.readOnly = true;
     try {
-      const res = await fetch(`/api/v2-file/${encodeURIComponent(name)}`);
+      const res = await fetch(`/api/v2-file/${encodeURIComponent(name)}`, { cache: "no-store" });
       if (res.ok) {
-        const { content } = await res.json() as { content: string };
+        const { content, revision } = await res.json();
         editor.value = content;
-        loadedFile = name;
-      } else if (res.status === 404) {
-        // File doesn't exist yet; attach anyway so the first edit creates it.
-        loadedFile = name;
-      }
+        remoteText = sourceEl.value;
+        remoteRevision = revision;
+      } else if (res.status !== 404) throw new Error("Cannot load file");
+      loadedFile = name;
+      restoreDraft();
+      void refreshPermissions();
+      window.setInterval(refreshPermissions, 60_000);
     } catch {
-      // No server — stay detached; edits won't save.
+      draftStatus.textContent = "File unavailable · not saved";
+    } finally {
+      sourceEl.readOnly = false;
     }
   }
   restoreRulesState();
