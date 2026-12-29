@@ -1,3 +1,8 @@
+# v2: resumable execution in the editor
+plan: plans/v2-resumption.md
+
+- Proposed: pause the canonical loop at user decisions, isolate inspection state, and replay ordered groups for undo.
+
 # v2: ahead-of-time compilation between user choices
 plan: plans/v2-aot.md
 
