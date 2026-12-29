@@ -1052,7 +1052,13 @@ function scheduleRulesRefresh(): void {
 
 // Ctrl/Cmd+Enter anywhere (the source, a rule card, the query bar) runs.
 document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Enter" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+  if (ev.key.toLowerCase() === "s" && loadedFile !== null) {
+    ev.preventDefault();
+    if (canWrite && !ev.repeat) saveButton.click();
+    return;
+  }
+  if (ev.key !== "Enter") return;
   ev.preventDefault();
   void run();
 }, true);
