@@ -134,3 +134,25 @@ export function expandTerm(term: Term, state: HashconsState): Term {
   const tag = refTagOf(state, term.id);
   return { tag, atom: { terms: atom.terms.map((t) => expandTerm(t, state)) } };
 }
+
+// The trie is much larger than the tuple store. Copy its numeric paths
+// directly instead of serializing thousands of tiny nested Maps. Stored
+// bodies are flat (all nested compounds have already become references).
+export function copyHashcons(s: HashconsState): HashconsState {
+  const root: TrieNode = {};
+  const todo: [TrieNode, TrieNode][] = [[s.root, root]];
+  while (todo.length) {
+    const [from, to] = todo.pop()!;
+    if (from.id !== undefined) to.id = from.id;
+    if (!from.children) continue;
+    to.children = new Map();
+    for (const [key, child] of from.children) {
+      const next: TrieNode = {};
+      to.children.set(key, next);
+      todo.push([child, next]);
+    }
+  }
+  const refToAtom = new Map<number, Atom>();
+  for (const [id, atom] of s.refToAtom) refToAtom.set(id, { terms: atom.terms.map(t => ({ ...t })) });
+  return { ...s, root, refToAtom, refTag: new Map(s.refTag), symIds: new Map(s.symIds), varIds: new Map(s.varIds) };
+}

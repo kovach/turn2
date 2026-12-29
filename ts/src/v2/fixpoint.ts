@@ -7,6 +7,7 @@ import type { Span, Term } from "./term.js";
 import { ACC_AT_HEAD, compileJsDefs, evaluateRule, type AccRow, type CompiledJs } from "./eval.js";
 import { compileJsRels, type CompiledJsRel } from "./js-rel.js";
 import { type Store, createStore, candidatesByHead, demandAcc, intern, tokenOf, GasError } from "./store.js";
+import { copyHashcons } from "./hashcons.js";
 import { applyExceptions, expand } from "./expand.js";
 import {
   installIs,
@@ -43,14 +44,81 @@ export interface FixpointResult {
   accAt?: (tok: number, relations?: readonly string[]) => Map<string, AccRow[]> | undefined;
 }
 
-export function runFixpoint(
-  program: Program,
-  gas = 200,
-  tupleGas = 5000,
-  // `choices`: portable bindings captured from earlier runs, not program text.
-  // `argIndex: false` disables argument indexes for A/B checks.
-  options?: { choices?: readonly ChoiceInput[]; stats?: boolean; profile?: boolean; random?: () => number; argIndex?: boolean },
-): FixpointResult {
+interface RunOptions {
+  stats?: boolean;
+  profile?: boolean;
+  random?: () => number;
+  argIndex?: boolean;
+}
+
+// One startup group with no answers; then one group per accepted click.
+export interface ChoiceGroup {
+  answers: ChoiceInput[];
+  rolls: ChoiceInput[];
+}
+
+export interface V2Session {
+  readonly revision: number;
+  // Detached and cached until the next answer. rngCommits covers only
+  // fresh draws since that answer (or startup), never restored rolls.
+  view(): FixpointResult;
+  answer(revision: number, selection: readonly ChoiceInput[]): void;
+}
+
+type Binding = { moment: Term; bindings: RngCommit[] };
+
+export function runFixpoint(program: Program, gas = 200, tupleGas = 5000,
+  options?: RunOptions & { choices?: readonly ChoiceInput[] }): FixpointResult {
+  const engine = prepare(program, gas, tupleGas, options);
+  return engine.inspect(engine.drive(choiceMap(options?.choices ?? [])), false);
+}
+
+// A pause has no suspended joins: the only continuation is to install one
+// answer as the next generation and drain again with the same engine state.
+export function startSession(program: Program, gas = 200, tupleGas = 5000,
+  options?: RunOptions & { history?: readonly ChoiceGroup[] }): V2Session {
+  const engine = prepare(program, gas, tupleGas, options);
+  const history = options?.history ?? [];
+  if (history.length && history[0]!.answers.length) throw new Error("expected startup rolls before answers");
+  let result = engine.drive(choiceMap(history[0]?.rolls ?? []), undefined, history.length > 0);
+  let revision = 0;
+  let cached: FixpointResult | undefined;
+  let invalid = false;
+
+  function answer(version: number, inputs: readonly ChoiceInput[], rolls?: readonly ChoiceInput[]) {
+    if (invalid || version !== revision) throw new Error("stale session revision");
+    if (result.status.kind !== "active-choices") throw new Error("session has no pending choices");
+    const saved = choiceMap(inputs);
+    // Validate the entire selection before installing anything. A display
+    // may project a joint menu onto just some user-controlled slots.
+    let selection: Binding | undefined;
+    for (const c of result.status.components) {
+      const bindings = replayChoices(result.store, c, saved, "you");
+      if (!bindings.length) continue;
+      selection = { moment: c.moment, bindings };
+      break;
+    }
+    if (!selection || saved.size) throw new Error("invalid selection: expected one offered component");
+    const recorded = choiceMap(rolls ?? []);
+    // A throw after writes cannot be rolled back. Reject re-entry too.
+    invalid = true;
+    cached = undefined;
+    result = engine.drive(recorded, selection, rolls !== undefined);
+    revision++;
+    invalid = false;
+  }
+  for (const group of history.slice(1)) answer(revision, group.answers, group.rolls);
+  return {
+    get revision() { return revision; },
+    view() {
+      if (invalid) throw new Error("invalid session");
+      return cached ??= engine.inspect(result, true);
+    },
+    answer: (version, inputs) => answer(version, inputs),
+  };
+}
+
+function prepare(program: Program, gas: number, tupleGas: number, options?: RunOptions) {
   // Eliminate `{...}` exception atoms first: the generated rules are part
   // of the program the handlers see.
   program = applyExceptions(program);
@@ -121,35 +189,63 @@ export function runFixpoint(
   }
   expanded.rules = rules;
   const compiledAcc = compileAcc(expanded);
-  const accAtMemo = new Map<string, Map<string, AccRow[]> | undefined>();
-  const accAt = compiledAcc.decls.size === 0 ? {} : {
-    accAt: (tok: number, relations?: readonly string[]): Map<string, AccRow[]> | undefined => {
-      const key = relations === undefined ? `${tok}` : `${tok}:${[...relations].sort().join(" ")}`;
-      if (!accAtMemo.has(key)) accAtMemo.set(key, accRowsAt(store, compiledAcc, jsFuncs, jsRelFuncs, tok, relations));
-      return accAtMemo.get(key);
-    },
-  };
   const aggregates = accHandler(compiledAcc, jsFuncs, jsRelFuncs, { markers: markerReads, constrainReads });
-  const rngCommits: RngCommit[] = [];
+  const state = { ranOnce: new Set<Rule>(), random: options?.random ?? null, totalIters: 0 };
 
-  // The run's outermost cost frame: its self time is what no rule, fold or
-  // handler frame claims (the inner loop's sweep, the work frontier, choice
-  // components).
-  const cost = store.stats.cost;
-  const frame = cost !== undefined ? costEnter(cost, "engine", 0, "engine (rest)") : undefined;
-  try {
-    const result = runLoop(expanded, store, gas, jsFuncs, jsRelFuncs, aggregates, options?.random, rngCommits, choiceMap(options?.choices ?? []));
-    return { ...result, rules: expanded.rules, ...accAt };
-  } catch (e) {
-    if (!(e instanceof GasError)) throw e;
-    const iterations = store.stats.iterations.length;
-    return { store, iterations, status: { kind: "gas", iterations, tuples: store.tuples.length }, rules: expanded.rules, rngCommits, ...accAt };
-  } finally {
-    // Partial (gas-limited) stores feed the views too.
-    finishWork(store);
-    resolveExceptionProvenance(store, program.provLinks);
-    if (frame !== undefined) costExit(cost!, frame);
+  function drive(saved: Map<string, string>, selection?: Binding, restoring = false): FixpointResult {
+    const rngCommits: RngCommit[] = [];
+    const cost = store.stats.cost;
+    const frame = cost && costEnter(cost, "engine", 0, "engine (rest)");
+    try {
+      if (selection) {
+        for (const binding of selection.bindings) installIs(store, selection.moment, binding);
+        store.iteration++;
+        swapHeads(store);
+      }
+      const result = runLoop(expanded, store, gas, jsFuncs, jsRelFuncs, aggregates, options?.random,
+        rngCommits, saved, state, restoring);
+      if (restoring && saved.size) throw new Error("unused rolls in session history");
+      return result;
+    } catch (e) {
+      if (!(e instanceof GasError)) throw e;
+      const iterations = store.stats.iterations.length;
+      return { store, iterations, status: { kind: "gas", iterations, tuples: store.tuples.length }, rngCommits };
+    } finally {
+      if (frame) costExit(cost!, frame);
+    }
   }
+
+  function inspect(result: FixpointResult, detached: boolean): FixpointResult {
+    // Even read-only display queries can intern terms, build indexes and
+    // freeze otherwise inert moments. Never do that on a resumable store.
+    const view = detached ? inspectionCopy(result) : result;
+    const target = view.store;
+    finishWork(target);
+    resolveExceptionProvenance(target, program.provLinks);
+    view.rules = expanded.rules;
+    if (compiledAcc.decls.size) {
+      const memo = new Map<string, Map<string, AccRow[]> | undefined>();
+      const funcs = detached ? compileJsDefs(expanded.jsDefs) : jsFuncs;
+      const rels = detached ? compileJsRels(expanded.jsRels) : jsRelFuncs;
+      view.accAt = (tok, relations) => {
+        const key = relations === undefined ? `${tok}` : `${tok}:${[...relations].sort().join(" ")}`;
+        if (!memo.has(key)) memo.set(key, accRowsAt(target, compiledAcc, funcs, rels, tok, relations));
+        return memo.get(key);
+      };
+    }
+    return view;
+  }
+  return { drive, inspect };
+}
+
+// Keep menu, tuples and the rest of the store in a single clone graph.
+// Argument indexes are lazy caches and will be rebuilt on demand. The only
+// class in store data is FreeLattice; structuredClone drops its prototype.
+function inspectionCopy(result: FixpointResult): FixpointResult {
+  const { hash, ...rest } = result.store;
+  const copy = structuredClone({ ...result, store: { ...rest, argIndex: new Map() } });
+  Object.setPrototypeOf(copy.store.free, Object.getPrototypeOf(result.store.free));
+  return { ...copy, store: { ...copy.store, hash: copyHashcons(hash) } };
 }
 
 // Post-fixpoint provenance fixup for exception default rules
@@ -267,19 +363,20 @@ function lateConstraintStatus(store: Store, e: ConstraintPlacementError): Fixpoi
   };
 }
 
-function runLoop(expanded: Program, store: Store, gas: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, aggregates: ReturnType<typeof accHandler>, explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>): FixpointResult {
-  let totalIters = 0;
+function runLoop(expanded: Program, store: Store, gas: number, jsFuncs: Map<string, CompiledJs>, jsRelFuncs: Map<string, CompiledJsRel[]>, aggregates: ReturnType<typeof accHandler>, explicitRandom: (() => number) | undefined, rngCommits: RngCommit[], saved: Map<string, string>,
+  state: { ranOnce: Set<Rule>; random: (() => number) | null; totalIters: number }, restoring: boolean): FixpointResult {
   // The random stream is latched at the first rng roll: an explicitly
   // passed options.random wins (harness control); else a program-provided
   // seed (`+ rng-seed n`, read from the store — asserted rules have run to
   // quiescence by then); else Math.random. `rng-seed` tuples appearing
   // after the latch have no effect ("seed once, at startup").
-  let random: (() => number) | null = explicitRandom ?? null;
   const cost = store.stats.cost;
-  const ranOnce = new Set<Rule>();
+  const { ranOnce } = state;
+  let totalIters = state.totalIters;
   while (true) {
     const innerIters = inFrame(cost, "inner-loop sweeps", () => innerLoop(expanded, store, gas - totalIters, jsFuncs, jsRelFuncs, ranOnce));
     totalIters += innerIters;
+    state.totalIters = totalIters;
     if (totalIters >= gas) {
       return { store, iterations: totalIters, status: { kind: "gas", iterations: totalIters, tuples: store.tuples.length }, rngCommits };
     }
@@ -344,22 +441,25 @@ function runLoop(expanded: Program, store: Store, gas: number, jsFuncs: Map<stri
     // resolves its user slots first; recompute before replaying its rolls.
     const controlling = (c: ComponentOptions): Actor => c.actors.reduce(maxActor, "rng");
     const rngComps = cc.components.filter((c) => controlling(c) === "rng");
-    if (rngComps.length > 0 || saved.size > 0) {
+    if (rngComps.length > 0 || (!restoring && saved.size > 0)) {
       let committed = false;
       for (const comp of rngComps.length ? rngComps : cc.components) {
         const replay = saved.size ? replayChoices(store, comp, saved, controlling(comp)) : [];
+        if (restoring && replay.length !== comp.activeTerms.length) {
+          throw new Error("missing RNG bindings in session history");
+        }
         if (replay.length) {
           for (const binding of replay) installIs(store, comp.moment, binding);
           // A program seed restarts on each run. Advance one draw per
           // saved component without touching an external RNG on replay.
           if (rngComps.length && !explicitRandom) {
-            random ??= programSeededRandom(store) ?? Math.random;
-            if (random !== Math.random) random();
+            state.random ??= programSeededRandom(store) ?? Math.random;
+            if (state.random !== Math.random) state.random();
           }
           committed = true;
         } else if (rngComps.length) {
-          random ??= programSeededRandom(store) ?? Math.random;
-          const got = inFrame(cost, "rng choice", () => resolveRngChoice(store, comp, random!));
+          state.random ??= programSeededRandom(store) ?? Math.random;
+          const got = inFrame(cost, "rng choice", () => resolveRngChoice(store, comp, state.random!));
           if (got !== null) {
             rngCommits.push(...got);
             committed = true;

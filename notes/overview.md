@@ -1,7 +1,7 @@
 # v2: resumable execution in the editor
 plan: plans/v2-resumption.md
 
-- Proposed: pause the canonical loop at user decisions, isolate inspection state, and replay ordered groups for undo.
+- Implemented: `startSession` pauses the canonical loop at user decisions. `web-v2.ts` resumes forward clicks, renders isolated snapshots and replays ordered groups on undo/reload. Tests: `ts/src/tests/v2_session.test.ts`; benchmark from `ts/`: `node --import tsx src/scratch/session-bench.ts`.
 
 # v2: ahead-of-time compilation between user choices
 plan: plans/v2-aot.md
