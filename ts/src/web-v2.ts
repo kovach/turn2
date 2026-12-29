@@ -3,16 +3,16 @@
 // choices nor automatic rolls edit the source or trigger a file save.
 
 import { parse } from "./v2/parse.js";
-import { captureChoices, describeErrorStatus, runFixpoint, type ChoiceInput, type FixpointResult } from "./v2/fixpoint.js";
+import { captureChoices, describeErrorStatus, startSession, type V2Session, type ChoiceGroup, type ChoiceInput, type FixpointResult } from "./v2/fixpoint.js";
 import { renderTerm, renderTermShallow, tokensEq } from "./v2/print.js";
 import { renderTuples, renderTimelineH, timelineCollapseKey, momentKey } from "./v2/render-output.js";
 import { Editor } from "./v2/editor.js";
 import { attachSourceLink } from "./v2/source-link.js";
 import { RuleBrowser, relationAt, type RuleBrowserState } from "./v2/rule-browser.js";
-import { createDisplayKit, type DisplayKit } from "./v2/display-kit.js";
+import { createDisplayKit, type DisplayKit, type EntitySpec } from "./v2/display-kit.js";
 import type { Atom, Term } from "./v2/term.js";
 import { tokenOf, type Store } from "./v2/store.js";
-import type { ComponentOptions, Rule } from "./v2/types.js";
+import type { ComponentOptions, Program, Rule } from "./v2/types.js";
 import type { AccRow } from "./v2/eval.js";
 import { createDefaultDisplay } from "./v2/default-display.js";
 import { displayRows, iconNames } from "./v2/display-rows.js";
@@ -163,7 +163,8 @@ document.querySelectorAll("[data-collapse]").forEach((el) => {
 refreshCollapse();
 
 let currentDisplayName: string | null = null;
-let currentDisplayModule: DisplayModule | null = null;
+let currentDisplayEngine: "v2" | "v3" | null = null;
+let currentDisplay: DisplayFactory | null = null;
 const injectedStyles = new Set<string>();
 
 // Last fixpoint store, for inspecting the displayed results.
@@ -357,6 +358,9 @@ function peek(term: Term, store: Store): Atom | null {
 // Tooltips + right-click menus for display entities (plans/v2-display-kit.md).
 // The hooks reach `rules` / `setLeftView`, defined further down; they only
 // run on user interaction, after the page has loaded.
+// Context menus can outlive their originating element. Bind their choices to
+// the same render as the module's direct commit and pending callbacks.
+const menuOwners = new WeakMap<ClickIntent, View>();
 const displayKit = createDisplayKit({
   store: () => lastStore,
   sourceLine: (line) => sourceEl.value.split("\n")[line - 1],
@@ -366,7 +370,7 @@ const displayKit = createDisplayKit({
     if (pinLine !== undefined) rules.pinLine(pinLine);
   },
   showTuples: (idx) => showTuples(idx),
-  commit: (intent) => handleClick(intent),
+  commit: (intent) => handleClick(menuOwners.get(intent) ?? null, intent),
 });
 
 // Highlight these tuples' db rows / timeline bars and scroll to the first.
@@ -382,14 +386,29 @@ function showTuples(idx: number[]): void {
   first?.scrollIntoView({ block: "center", inline: "center" });
 }
 
-const displayApi: DisplayApi = {
-  kit: displayKit,
-  addStyles, peek, renderTerm, tokensEq, commit: handleClick,
-  setPending(term) {
-    choiceState.pending = term;
-    renderView();
-  },
-};
+function displayApi(v: View | null): DisplayApi {
+  function bind(spec: EntitySpec): EntitySpec {
+    if (!spec.choice || !v) return spec;
+    const choice = { ...spec.choice };
+    menuOwners.set(choice, v);
+    return { ...spec, choice };
+  }
+  return {
+    kit: {
+      rows: displayKit.rows,
+      entity(el, spec) {
+        displayKit.entity(el, typeof spec === "function" ? () => bind(spec()) : bind(spec));
+      },
+    },
+    addStyles, peek, renderTerm, tokensEq,
+    commit: intent => handleClick(v, intent),
+    setPending(term) {
+      if (!currentView(v)) return;
+      choiceState.pending = term;
+      renderView();
+    },
+  };
+}
 
 // `-- display: <file>` from the leading `--`-only block, mirroring v1's
 // `/ display: <file>` frontmatter convention.
@@ -435,23 +454,20 @@ function parseGasDirective(source: string): { gas: number; tupleGas: number | nu
   return null;
 }
 
-async function loadDisplay(name: string | null): Promise<DisplayModule | null> {
-  if (!name) {
-    if (currentDisplayName === null && currentDisplayModule) return currentDisplayModule;
-    currentDisplayModule = createDefaultDisplay(displayApi) as DisplayModule;
-    currentDisplayName = null;
-    return currentDisplayModule;
-  }
-  if (name === currentDisplayName && currentDisplayModule) return currentDisplayModule;
+type DisplayFactory = (api: DisplayApi) => DisplayModule;
+
+async function loadDisplay(name: string | null, engine: "v2" | "v3"): Promise<DisplayFactory | null> {
+  if (name === currentDisplayName && engine === currentDisplayEngine && currentDisplay) return currentDisplay;
   try {
-    const mod = await import(`/data/v2/${name}`);
-    currentDisplayModule = mod.create(displayApi) as DisplayModule;
+    const create: DisplayFactory = name ? (await import(`/data/v2/${name}`)).create : createDefaultDisplay;
+    // v2 modules close over a render-specific API; only v3 reuses instances.
+    const module = engine === "v3" ? create(displayApi(null)) : null;
     currentDisplayName = name;
-    return currentDisplayModule;
+    currentDisplayEngine = engine;
+    currentDisplay = module ? () => module : create;
+    return currentDisplay;
   } catch (e) {
     console.warn(`Failed to load display module: ${name}`, e);
-    currentDisplayModule = null;
-    currentDisplayName = null;
     return null;
   }
 }
@@ -472,9 +488,10 @@ let statusText = "";
 let lastRunText: string | null = null;
 function updateStale(): void {
   const stale = lastRunText !== null && sourceEl.value !== lastRunText;
-  const clicks = lastV3 === null ? groups.length - 1 : v3Answers.length;
+  const clicks = lastV3 === null ? Math.max(0, groups.length - 1) : v3Answers.length;
   undoChoiceEl.disabled = stale || clicks === 0;
-  resetChoicesEl.disabled = stale || (clicks === 0 && groups[0]!.length === 0);
+  const replayFailed = historyError !== null || (groups.length > 0 && !liveSession);
+  resetChoicesEl.disabled = stale || (clicks === 0 && !groups[0]?.rolls.length && !replayFailed);
   document.body.classList.toggle("stale", stale);
   statusEl.classList.toggle("dirty", stale);
   statusEl.textContent = stale ? `${statusText} · edited, Ctrl+Enter to run` : statusText;
@@ -510,10 +527,19 @@ let choiceState: ChoiceState = { selectedIdx: 0, pending: null };
 // What the last successful run left for the strip and display. Choice-state
 // changes re-render both from it without re-running the program. `null`
 // after a parse or evaluation error.
+interface Pause {
+  session: V2Session;
+  revision: number;
+  gas: number;
+  tupleGas: number;
+  parsed: Program;
+}
 interface View {
+  generation: number;
+  pause: Pause | null;
   store: Store;
   components: ComponentOptions[];
-  display: DisplayModule | null;
+  display: DisplayFactory | null;
   accAt: DisplayCallContext["accAt"];
 }
 let view: View | null = null;
@@ -614,7 +640,7 @@ function renderChoices(v: View | null): void {
         chip.title = `place ${renderTerm(store, pending)} here`;
         chip.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          handleClick({ activeTerms: [term], optionTuple: [pending] });
+          handleClick(v, { activeTerms: [term], optionTuple: [pending] });
         });
       }
       for (const val of values) {
@@ -623,13 +649,14 @@ function renderChoices(v: View | null): void {
         if (named !== undefined) opt.title = renderTerm(store, val);
         opt.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          handleClick({ activeTerms: [term], optionTuple: [val] });
+          handleClick(v, { activeTerms: [term], optionTuple: [val] });
         });
         slot.appendChild(opt);
       }
     }
     if (!isSelected) {
       row.addEventListener("click", () => {
+        if (!currentView(v)) return;
         choiceState = { selectedIdx: i, pending: null };
         renderView();
       });
@@ -644,7 +671,7 @@ function renderChoices(v: View | null): void {
           if (comp.actors[k] !== "rng") youIdx.push(k);
         }
         if (youIdx.length === 0) return;
-        handleClick({
+        handleClick(v, {
           activeTerms: youIdx.map((k) => comp.activeTerms[k]!),
           optionTuple: youIdx.map((k) => comp.options[0]![k]!),
         });
@@ -664,11 +691,11 @@ function renderDisplay(v: View): void {
     accAt: v.accAt,
   };
   try {
-    const out = v.display.render(v.store, ctx);
+    const out = v.display(displayApi(v)).render(v.store, ctx);
     if (out) {
       displayEl.appendChild(out.element);
       for (const [el, intent] of out.clicks) {
-        el.addEventListener("click", () => handleClick(intent));
+        el.addEventListener("click", () => handleClick(v, intent));
       }
     }
   } catch (e) {
@@ -678,6 +705,8 @@ function renderDisplay(v: View): void {
 
 function renderView(): void {
   if (view === null) return;
+  // Supersede callbacks even on a selection-only re-render.
+  view = { ...view };
   renderChoices(view);
   renderDisplay(view);
 }
@@ -857,7 +886,9 @@ dbViewTestsEl.addEventListener("click", () => setDbView("tests"));
 // Group zero holds rolls before the first click; each following group is
 // one click (possibly several slots) and all rolls up to the next click.
 // v3 instead replays one answer line per click after any authored answers.
-let groups: ChoiceInput[][] = [[]];
+const HISTORY_VERSION = 2;
+let groups: ChoiceGroup[] = [];
+let historyError: string | null = null;
 let v3Answers: string[] = [];
 const undoChoiceEl = document.getElementById("undo-choice") as HTMLButtonElement;
 const resetChoicesEl = document.getElementById("reset-choices") as HTMLButtonElement;
@@ -869,21 +900,29 @@ function choicesKey(): string {
 }
 
 function restoreChoices(source: string): void {
+  let raw: string | null;
+  try { raw = sessionStorage.getItem(choicesKey()); } catch { return; }
+  if (raw === null) return;
   try {
-    const raw = sessionStorage.getItem(choicesKey());
-    if (raw === null) return;
-    const saved = JSON.parse(raw) as { source: string; groups: ChoiceInput[][] };
-    if (saved.source === source && Array.isArray(saved.groups) && saved.groups.length && saved.groups.every(Array.isArray)) {
+    const saved = JSON.parse(raw);
+    if (saved.source !== source) {
+      saveChoices();
+      return;
+    }
+    if (saved.version === HISTORY_VERSION && Array.isArray(saved.groups) && saved.groups.length &&
+        saved.groups.every((g: ChoiceGroup) => Array.isArray(g?.answers) && Array.isArray(g.rolls))) {
       groups = saved.groups;
-    } else sessionStorage.removeItem(choicesKey());
-  } catch { /* ignore */ }
+      return;
+    }
+  } catch { /* malformed or obsolete history */ }
+  historyError = "Incompatible choice history. Reset choices to start over.";
 }
 
 function saveChoices(): void {
   try {
     sessionStorage.removeItem(choicesKey());
-    if (groups.length > 1 || groups[0]!.length > 0) {
-      sessionStorage.setItem(choicesKey(), JSON.stringify({ source: lastRunText, groups }));
+    if (groups.length > 1 || groups[0]?.rolls.length) {
+      sessionStorage.setItem(choicesKey(), JSON.stringify({ version: HISTORY_VERSION, source: lastRunText, groups }));
     }
   } catch { /* ignore */ }
 }
@@ -897,15 +936,36 @@ undoChoiceEl.addEventListener("click", () => {
   void run("choice");
 });
 resetChoicesEl.addEventListener("click", () => {
-  groups = [[]];
+  groups = [];
+  historyError = null;
   v3Answers = [];
   if (lastV3 === null) saveChoices();
   void run("choice");
 });
 
-function handleClick(intent: ClickIntent): void {
-  // A stale display has terms from a different program or store.
-  if (view === null || view.store !== lastStore || lastRunText !== sourceEl.value) return;
+function effectiveLimits(source: string) {
+  const limits = gasLimits();
+  const directive = parseGasDirective(source);
+  return {
+    gas: Math.max(limits.gas, directive?.gas ?? 0),
+    tupleGas: Math.max(limits.tupleGas, directive?.tupleGas ?? 0),
+  };
+}
+
+// The cached v3 module has no bound view. Never let it answer a v2 menu.
+function currentView(owner: View | null): boolean {
+  if (!view || view.generation !== runGeneration || view.store !== lastStore || lastRunText !== sourceEl.value) return false;
+  if (owner === null ? !lastV3 : owner !== view) return false;
+  const engine = parseEngineDirective(lastRunText);
+  const p = view.pause;
+  if (!p) return engine === "v3" && lastV3 !== null;
+  const { gas, tupleGas } = effectiveLimits(lastRunText);
+  return engine === "v2" && p.session === liveSession && p.revision === liveSession.revision &&
+    p.gas === gas && p.tupleGas === tupleGas;
+}
+
+function handleClick(owner: View | null, intent: ClickIntent): void {
+  if (!view || !currentView(owner)) return;
   const { activeTerms, optionTuple } = intent;
   if (!activeTerms.length || activeTerms.length !== optionTuple.length) return;
   if (lastV3 !== null) {
@@ -913,28 +973,49 @@ function handleClick(intent: ClickIntent): void {
     if (line === null) return;
     v3Answers.push(line);
   } else {
-    groups.push(captureChoices(view.store, activeTerms, optionTuple));
-    saveChoices();
+    const pause = view.pause!;
+    let answers: ChoiceInput[];
+    try {
+      answers = captureChoices(view.store, activeTerms, optionTuple);
+      pause.session.answer(pause.revision, answers);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setStatus(message, true);
+      // Rejected inputs keep the current menu. A runtime exception after
+      // committing invalidates the session; never try to advance it again.
+      try { pause.session.view(); } catch {
+        liveSession = null;
+        showRunError(message);
+        link.update([]);
+      }
+      return;
+    }
+    void run("choice", { pause, answers });
+    return;
   }
   void run("choice");
 }
 
+let liveSession: V2Session | null = null;
 let runGeneration = 0;
-async function run(reason: "program" | "choice" = "program"): Promise<void> {
+async function run(reason: "program" | "choice" = "program", forward?: { pause: Pause; answers: ChoiceInput[] }): Promise<void> {
   const generation = ++runGeneration;
+  liveSession = null;
+  view = null;
   const userSource = sourceEl.value;
   const engine = parseEngineDirective(userSource);
   // Edits undone before Ctrl+Enter don't cost a game. Running a changed
   // program starts fresh, even if it doesn't parse.
   if (lastRunText !== userSource) {
-    groups = [[]];
+    groups = [];
+    historyError = null;
     v3Answers = [];
     if (lastRunText === null && engine === "v2") restoreChoices(userSource);
     else if (lastRunText !== null) saveChoices();
   }
   lastRunText = userSource;
   if (reason === "program" && loadedFile !== null) void tests.rerun(loadedFile, userSource);
-  const parsed = parse(userSource);
+  const parsed = forward?.pause.parsed ?? parse(userSource);
   if ("message" in parsed) {
     const msg = `parse error line ${parsed.line}: ${parsed.message}`;
     setStatus(msg, true);
@@ -943,13 +1024,11 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
     rules.markStale();
     return;
   }
-  rules.update(userSource, parsed);
+  if (!forward || rulesTimer !== null) rules.update(userSource, parsed);
   if (rulesTimer !== null) { clearTimeout(rulesTimer); rulesTimer = null; }
 
-  const limits = gasLimits();
-  const directive = parseGasDirective(userSource);
-  const gas = Math.max(limits.gas, directive?.gas ?? 0);
-  const tupleGas = Math.max(limits.tupleGas, directive?.tupleGas ?? 0);
+  const { gas, tupleGas } = effectiveLimits(userSource);
+  let pause: Pause | null = null;
   let result: Pick<FixpointResult, "store" | "status" | "iterations" | "rules" | "rngCommits" | "accAt">;
   let v3: V3EditorResult | null = null;
   try {
@@ -957,20 +1036,30 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
       v3 = runV3(parsed, [userSource, ...v3Answers].join("\n"), { tupleGas });
       result = v3;
     } else {
-      result = runFixpoint(parsed, gas, tupleGas, { choices: groups.flat() });
-      // These rolls are already in the store; no second run needed.
-      const rolls = result.rngCommits;
-      if (rolls.length) {
-        const inputs = captureChoices(result.store, rolls.map(c => c.activeTerm), rolls.map(c => c.value));
-        for (const input of inputs) groups.at(-1)!.push(input);
+      if (historyError) throw new Error(historyError);
+      const session = forward?.pause.session ?? startSession(parsed, gas, tupleGas, { history: groups });
+      result = session.view();
+      // A replay already includes its rolls. Even a roll-free new game needs
+      // a startup boundary so undoing its first answer replays exactly that.
+      if (forward || groups.length === 0) {
+        const rolls = result.rngCommits;
+        groups.push({
+          answers: forward?.answers ?? [],
+          rolls: captureChoices(result.store, rolls.map(c => c.activeTerm), rolls.map(c => c.value)),
+        });
         saveChoices();
       }
+      liveSession = session;
+      pause = { session, revision: session.revision, parsed, gas, tupleGas };
     }
   } catch (e) {
     // Compile error from a `#js` body, a `@js(...)` runtime throw, or any
     // other evaluation failure — show it rather than swallowing it.
-    setStatus((e as Error).message, true);
-    showRunError((e as Error).message);
+    const message = e instanceof Error ? e.message : String(e);
+    // A smaller budget can stop replay before the recorded answer.
+    if (engine === "v2" && groups.length) revealGasControls();
+    setStatus(message, true);
+    showRunError(message);
     link.update([]);
     return;
   }
@@ -1019,7 +1108,7 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
   // Display module + file/save indicator.
   const displayName = parseDisplayDirective(userSource);
   updateFileNameDisplay(displayName);
-  const display = await loadDisplay(displayName);
+  const display = await loadDisplay(displayName, engine);
   if (generation !== runGeneration) return;
   if (status.kind === "empty-fringe-error" || status.kind === "late-constraint-error") {
     showRunError(describeErrorStatus(store, status) ?? status.kind);
@@ -1029,7 +1118,7 @@ async function run(reason: "program" | "choice" = "program"): Promise<void> {
   // components are recomputed, so old indices and terms may not survive.
   choiceState = { selectedIdx: 0, pending: null };
   view = {
-    store,
+    generation, pause, store,
     components: status.kind === "active-choices" ? status.components : [],
     display,
     accAt: result.accAt,
