@@ -34,7 +34,7 @@ import { costEnter, costExit } from "./stats.js";
 import { ACC_MOMENT_VAR, evaluateRule, type AccEvalCtx, type AccRow, type CompiledJs } from "./eval.js";
 import { resolveJsModes, type CompiledJsRel } from "./js-rel.js";
 import { decomposeAccRule, SYM_ACC_AT } from "./expand.js";
-import { accOp, type AccOpDef } from "./acc-ops.js";
+import { accOp, compileJsAcc, type JsAccFactory } from "./acc-ops.js";
 
 // Rounds a recursive stratum may take at one moment before the run fails.
 export const ACC_ROUND_CAP = 1000;
@@ -49,6 +49,7 @@ export interface AccStratum {
 }
 
 export interface CompiledAcc {
+  factories: Map<string, JsAccFactory>;
   decls: Map<string, AccDecl>;
   strata: AccStratum[];
   // Relation -> the acc relations its rules read.
@@ -98,7 +99,9 @@ export function compileAcc(program: Program): CompiledAcc {
     const recursive = rules.some((r) => readsOf(r).some((x) => set.has(x)));
     return { relations, rules, recursive };
   });
-  return { decls: program.accDecls, strata, reads };
+  const factories = new Map<string, JsAccFactory>();
+  for (const [name, def] of program.jsAccs) factories.set(`js@${name}`, compileJsAcc(name, def.body));
+  return { decls: program.accDecls, strata, reads, factories };
 }
 
 // `rels` and every acc relation they read, transitively.
@@ -222,7 +225,7 @@ export function computeAccAt(
       let changed = false;
       for (const rel of stratum.relations) {
         const decl = compiled.decls.get(rel)!;
-        const fresh = foldRelation(store, decl, [...contribs.get(rel)!.values()]);
+        const fresh = foldRelation(store, compiled, decl, [...contribs.get(rel)!.values()]);
         if (!sameRows(store, rows.get(rel)!, fresh)) {
           rows.set(rel, fresh);
           changed = true;
@@ -263,11 +266,11 @@ export function accRowsAt(
 
 // ρ(⊕ᵢ η(cᵢ)) per key group (§2.2). Generic over the op registry; no
 // op-specific code here.
-function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): AccRow[] {
+function foldRelation(store: Store, compiled: CompiledAcc, decl: AccDecl, contribs: Contribution[]): AccRow[] {
   const aggCol = decl.aggIndex === null ? null : decl.columns[decl.aggIndex]!;
-  const op: AccOpDef<unknown> = aggCol !== null && aggCol.kind === "agg"
-    ? accOp(aggCol.op)!
-    : accOp("bool", true)!;
+  const name = aggCol?.kind === "agg" ? aggCol.op : "bool";
+  const native = accOp(name, true);
+  const factory = compiled.factories.get(name);
   // Group by key tokens.
   const groups = new Map<string, { key: Term[]; items: Contribution[] }>();
   for (const c of contribs) {
@@ -283,18 +286,26 @@ function foldRelation(store: Store, decl: AccDecl, contribs: Contribution[]): Ac
   }
   const out: AccRow[] = [];
   for (const g of groups.values()) {
-    let acc = op.identity;
-    for (const c of g.items) {
-      const v = c.value ?? { tag: "Atom", atom: { terms: [] } };
-      acc = op.combine(acc, op.inject(v, c.moment, store, decl.relation), store);
+    let values: Term[];
+    try {
+      const op = native ?? factory!(store);
+      let acc = op.identity;
+      for (const c of g.items) {
+        const v = c.value ?? { tag: "Atom", atom: { terms: [] } };
+        acc = op.combine(acc, op.inject(v, c.moment, store, decl.relation), store);
+      }
+      values = op.readout(acc, store);
+    } catch (e) {
+      if (native) throw e;
+      throw new Error(`acc '${decl.relation}': ${name}: ${e instanceof Error ? e.message : String(e)}`);
     }
     const groupMoment = leastUpperBound(store, g.items.map((c) => c.moment));
-    for (const value of op.readout(acc, store)) {
+    for (const value of values) {
       const terms: Term[] = [];
       let vi = 0;
       for (let i = 0; i < decl.columns.length; i++) {
         if (i === decl.aggIndex) {
-          if (op.column) terms.push(hashconsTerm(value, store.hash));
+          terms.push(hashconsTerm(value, store.hash));
         } else {
           terms.push(g.key[vi++]!);
         }

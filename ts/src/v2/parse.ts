@@ -97,7 +97,7 @@ function lexLine(src: string, line: number): Lex[] | ParseError {
   return out;
 }
 
-const JS_LINE = /^(\s*)#(js|js-def)(\s|$)/;
+const JS_LINE = /^(\s*)#(js|js-def|js-acc)(\s|$)/;
 
 // The non-blank lines in order, lexed as they are reached, so the first
 // error in the file (lexical or structural) is the one reported. Ends after
@@ -282,6 +282,7 @@ export type { Token };
 type Command =
   | { kind: "def"; name: string; line: number }
   | { kind: "acc"; decl: AccDecl }
+  | { kind: "js-acc"; name: string; body: string; line: number }
   | { kind: "js"; name: string; params: string[]; body: string; line: number }
   | { kind: "js-rel"; def: JsRelDef; line: number }
   | { kind: "exit"; line: number };
@@ -456,7 +457,7 @@ function scanTokens(toks: Lex[], out: Token[], more: () => Lex[] | ParseError | 
         atomStart = true;
         continue;
       }
-      if (name === "js" || name === "js-def") {
+      if (name === "js" || name === "js-def" || name === "js-acc") {
         return { line, message: `'#${name}' must start its own line` };
       }
       if (name === "def") {
@@ -580,6 +581,11 @@ function parseCommand(tok: Extract<Token, { tag: "command" }>): Command | ParseE
   if (tok.name === "js") {
     return parseJsCommand(tok.sig ?? "", tok.body ?? "", tok.line);
   }
+  if (tok.name === "js-acc") {
+    const name = tok.sig ?? "";
+    if (!/^[a-z][a-zA-Z0-9_-]*$/.test(name)) return { line: tok.line, message: "'#js-acc' expects a single lowercase name" };
+    return { kind: "js-acc", name, body: tok.body ?? "", line: tok.line };
+  }
   if (tok.name === "js-def") {
     return parseJsRelCommand(tok.sig ?? "", tok.body ?? "", tok.line);
   }
@@ -684,6 +690,7 @@ function lastLineOf(tokens: Token[], from: number, to: number): number {
 function parseProgram(tokens: Token[]): Program | ParseError {
   const rules: Rule[] = [];
   const jsDefs = new Map<string, JsDef>();
+  const jsAccs: Program["jsAccs"] = new Map();
   // Seeded with the built-in relations (builtins.ts); user clauses join them.
   const jsRels = builtinJsRels();
   const accDecls = new Map<string, AccDecl>();
@@ -716,6 +723,11 @@ function parseProgram(tokens: Token[]): Program | ParseError {
       if (cmd.kind === "exit") {
         // Drop every rule/command occurring after this point.
         break;
+      }
+      if (cmd.kind === "js-acc") {
+        if (jsAccs.has(cmd.name)) return { line: cmd.line, message: `duplicate '#js-acc' definition '${cmd.name}'` };
+        jsAccs.set(cmd.name, { body: cmd.body, span: { line: cmd.line, endLine: lastLineOf(tokens, iStart, i) } });
+        continue;
       }
       if (cmd.kind === "js") {
         if (jsDefs.has(cmd.name)) {
@@ -821,8 +833,16 @@ function parseProgram(tokens: Token[]): Program | ParseError {
   // Acc relations (plans/v2-acc-relations.md): heads declared and shaped,
   // names disjoint from every other kind of declaration. Checked after the
   // loop since declaration order is free.
+  for (const [name, def] of jsAccs) {
+    if (jsDefs.has(name) || jsRels.has(name)) return { line: def.span.line, message: `'#js-acc' name '${name}' already defined in JS` };
+  }
   for (const [name, decl] of accDecls) {
     const line = decl.span.line;
+    for (const col of decl.columns) {
+      if (col.kind === "agg" && col.op.startsWith("js@") && !jsAccs.has(col.op.slice(3))) {
+        return { line, message: `unknown aggregation '${col.op}' in '#acc ${name}' (expected '#js-acc')` };
+      }
+    }
     if (jsDefs.has(name)) return { line, message: `'#acc' name '${name}' is already a '#js' function` };
     if (isBuiltinRel(name)) return { line, message: `'${name}' is a built-in relation and cannot be redefined` };
     if (jsRels.has(name)) return { line, message: `'#acc' name '${name}' is already a '#js-def' relation` };
@@ -832,7 +852,7 @@ function parseProgram(tokens: Token[]): Program | ParseError {
     if (err !== null) return err;
   }
 
-  return { rules, jsDefs, jsRels, accDecls, accRules };
+  return { rules, jsDefs, jsAccs, jsRels, accDecls, accRules };
 }
 
 // Assemble an acc rule from its parsed halves (plans/v2-acc-relations.md
@@ -913,6 +933,8 @@ function validateAccRule(
   }
   if (decl.aggIndex !== null) {
     const col = decl.columns[decl.aggIndex]!;
+    // JS ops accept any contribution term, including unit for counting.
+    if (col.kind === "agg" && col.op.startsWith("js@")) return null;
     const op = col.kind === "agg" ? accOp(col.op)! : undefined;
     const pos = decl.aggIndex + 1;
     const t = r.head.terms[pos]!;
@@ -1458,14 +1480,15 @@ function parseAccDecl(argToks: Lex[], line: number): AccDecl | ParseError {
   const columns: AccColumn[] = [];
   let aggIndex: number | null = null;
   const aggColumn = (opTok: string, type: string | undefined): AccColumn | ParseError => {
-    const name = opTok.slice(1);
-    const def = accOp(name);
-    if (def === undefined) return { line, message: `unknown aggregation '${opTok}' in '#acc ${relation}'` };
+    const js = opTok.startsWith("js@");
+    const name = js ? opTok : opTok.slice(1);
+    if (!js && !accOp(name)) return { line, message: `unknown aggregation '${opTok}' in '#acc ${relation}'` };
     if (aggIndex !== null) {
       return { line, message: `one aggregation column per acc relation ('#acc ${relation}' has two)` };
     }
     aggIndex = columns.length;
-    return type === undefined ? { kind: "agg", op: name as AccOp } : { kind: "agg", op: name as AccOp, type };
+    const op = name as AccOp | `js@${string}`;
+    return type === undefined ? { kind: "agg", op } : { kind: "agg", op, type };
   };
   let i = 2;
   while (i < tokens.length) {
@@ -1475,7 +1498,7 @@ function parseAccDecl(argToks: Lex[], line: number): AccDecl | ParseError {
       if (close < 0) return { line, message: `unbalanced '(' in '#acc ${relation}'` };
       const inner = tokens.slice(i + 1, close);
       const op = inner[0];
-      if (op === undefined || !op.startsWith("@") || inner.length > 2 || inner.includes("(")) {
+      if (op === undefined || !(op.startsWith("@") || op.startsWith("js@")) || inner.length > 2 || inner.includes("(")) {
         return { line, message: `'#acc ${relation}': a parenthesized column must be '(@op base)'` };
       }
       const col = aggColumn(op, inner[1]);
@@ -1485,7 +1508,7 @@ function parseAccDecl(argToks: Lex[], line: number): AccDecl | ParseError {
       continue;
     }
     if (t === ")") return { line, message: `unbalanced ')' in '#acc ${relation}'` };
-    if (t.startsWith("@")) {
+    if (t.startsWith("@") || t.startsWith("js@")) {
       const col = aggColumn(t, undefined);
       if ("message" in col) return col;
       columns.push(col);

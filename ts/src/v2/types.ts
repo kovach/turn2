@@ -303,7 +303,7 @@ export interface Rule {
 // values it folds.
 export type AccColumn =
   | { kind: "key"; type: string }
-  | { kind: "agg"; op: AccOp; type?: string };
+  | { kind: "agg"; op: AccOp | `js@${string}`; type?: string };
 
 // `#acc name : col...`. `aggIndex` is the position of the agg column in
 // `columns`, or null for a boolean relation (no agg column).
@@ -376,6 +376,8 @@ export interface Program {
   rules: Rule[];
   // `name -> definition` for `#js` functions.
   jsDefs: Map<string, JsDef>;
+  // #js-acc factory bodies, indexed by unqualified name.
+  jsAccs: Map<string, { body: string; span: Span }>;
   // `name -> clauses in declaration order` for `#js-def` relations
   // (plans/v2-js-relations.md). Disjoint from `jsDefs` and `accDecls`
   // (enforced at parse).

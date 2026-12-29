@@ -129,6 +129,7 @@ export function lineTag(line: number): string {
 
 export function renderProgram(program: Program, opts: RenderOptions = {}): string {
   const parts: string[] = [];
+  for (const name of program.jsAccs.keys()) parts.push(`#js-acc ${name} { ... }`);
   for (const def of program.jsDefs.values()) {
     parts.push(`#js (${def.name} ${def.params.join(" ")}) { ... }`);
   }
@@ -139,9 +140,11 @@ export function renderProgram(program: Program, opts: RenderOptions = {}): strin
     }
   }
   for (const decl of program.accDecls.values()) {
-    const cols = decl.columns.map((c) =>
-      c.kind === "key" ? c.type : c.type === undefined ? `@${c.op}` : `(@${c.op} ${c.type})`,
-    );
+    const cols = decl.columns.map((c) => {
+      if (c.kind === "key") return c.type;
+      const op = c.op.startsWith("js@") ? c.op : `@${c.op}`;
+      return c.type === undefined ? op : `(${op} ${c.type})`;
+    });
     parts.push(`#acc ${decl.relation} : ${cols.join(" ")}`);
   }
   if (parts.length > 0) parts.push("");

@@ -69,7 +69,7 @@ export function highlightLine(line: string, state: HlState): HlToken[] {
     state.js = Math.max(state.js + count(line, "{") - count(line, "}"), 0);
     return line.length === 0 ? [] : [{ cls: "js", start: 0, end: line.length }];
   }
-  const js = /^(\s*)(#js(?:-def)?)(\s+)(.*)$/.exec(line);
+  const js = /^(\s*)(#js(?:-def|-acc)?)(\s+)(.*)$/.exec(line);
   if (js !== null) return highlightJsHead(line, js, state);
 
   const out: HlToken[] = [];

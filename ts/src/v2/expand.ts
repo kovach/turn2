@@ -55,6 +55,7 @@ export function expand(program: Program): Program {
   return {
     rules: variants,
     jsDefs: program.jsDefs,
+    jsAccs: program.jsAccs,
     jsRels: program.jsRels,
     accDecls: program.accDecls,
     accRules: program.accRules,

@@ -112,7 +112,7 @@ function scanBlocks(text: string): Block[] {
     }
     const opens = cur === null || (bracketDepth === 0 && !/\s/.test(code[0]!));
     if (opens) {
-      cur = { start: lineStart, end: lineEnd, js: /^#js(-def)?\s/.test(code) || /^#js(-def)?$/.test(code.trim()), idents: [] };
+      cur = { start: lineStart, end: lineEnd, js: /^#js(-def|-acc)?\s/.test(code) || /^#js(-def|-acc)?$/.test(code.trim()), idents: [] };
       blocks.push(cur);
       if (cur.js) {
         // Only the name: `#js-def NAME ...` or `#js (NAME ...)`.

@@ -257,7 +257,7 @@ a turn is seen by later turns, not by the turn that knocked it down. (ttt's
 
 An acc relation's rows are *computed* at each moment by their own kind of
 rule, never asserted. Declare the relation with a type, one column per
-argument, at most one of them an aggregation marked with `@`:
+argument, at most one of them an aggregation (`@op` or `js@name`):
 
 ```
 #acc damage    : e @sum
@@ -349,6 +349,51 @@ improves to 5. Put tests that need the final minimum outside the cycle.
 Only `not` requires a strictly earlier acc stratum. The engine doesn't
 check monotonicity; it reports an error if iteration hits the round cap
 (as with a reachable negative cycle).
+
+#### Defining an aggregate in JavaScript
+
+Use `#js-acc` to define a fold and `js@name` to use it in a column. For
+example, replace `@min-int` in the weighted example with `js@minimum`:
+
+```
+#js-acc minimum {
+  return {
+    identity: Infinity,
+    inject: x => x,
+    combine: Math.min,
+    readout: x => x === Infinity ? [] : [x],
+    idempotent: true
+  };
+}
+#acc distance : node js@minimum
+```
+
+This version assumes finite numbers. The body runs once per group per fold
+and returns a **commutative monoid** plus two conversions:
+
+- `identity` is the initial state. It needn't be a Turn term.
+- `inject(value, moment, exact)` converts one input to a state. `value`
+  uses the usual JS decoding. `moment` and `exact` are opaque handles,
+  comparable by `===` within this group. `before(t, u)` means strictly
+  earlier; it returns false for equal or incomparable moments.
+- `combine(a, b)` merges two states. It must be associative, commutative
+  and have `identity` as a two-sided identity. Keep these operations pure.
+- `readout(state)` returns an **array of output values**. Use `[]` for no
+  row, `[x]` for one, or e.g. `[["pair", x, y]]` for one compound. Return
+  an `exact` handle as an array element to preserve an input term verbatim
+  (e.g. `007` instead of the JS number `7`). Turn removes duplicate outputs.
+
+A keyless empty group reads out the identity. An absent key has no group.
+`idempotent: true` documents that combining a state with itself leaves it
+unchanged; it is optional and does not enable recursion or check the laws.
+
+`@last` uses the same interface. Its states are finite sets of `(moment,
+value)` pairs with no pair strictly earlier than another. Inject a singleton,
+start with the empty set, and combine by union followed by dropping dominated
+pairs. This is associative: a discarded pair is below a surviving maximum,
+which dominates everything it did. Readout projects the distinct surviving
+values. The engine then assigns the group moment, as for any other fold.
+See `ts/data/v2/js-acc.t` for a runnable JS implementation.
 
 Recursive views belong here, not in `^` rules. A `^` recursion over cyclic
 data (`turn, reach A B, edge B C, ^reach A C` over a cycle) never terminates —

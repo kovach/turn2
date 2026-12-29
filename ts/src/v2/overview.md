@@ -54,7 +54,7 @@ Defines the v2 intermediate representation (IR): the `RuleAtom` algebra spanning
 - `Atom.exact` / `Atom.exnCheck` — compiler-internal flags set only by `applyExceptions`: an `anchor` emit that lands exactly on the running anchor (no fresh left end), and the default rule's handler-answered "no flag alive at the anchor's start" check (plans/v2-caret-fresh-left.md §5.2)
 - `Marker` — pre-expand source marker (`match`/`episode`/`fact`/`anchor`/`ask`/`constrain`) driving desugaring
 - `MatchConstraint` — semi-naive eval tag (`"any" | "delta" | "old"`) on `Match` atoms
-- `Rule` / `Program` — named rule (body + delta fields) and the top-level container (`rules`, `jsDefs`, `jsRels`, `accDecls`, `accRules`, `provLinks?`)
+- `Rule` / `Program` — named rule (body + delta fields) and the top-level container (`rules`, `jsDefs`, `jsAccs`, `jsRels`, `accDecls`, `accRules`, `provLinks?`)
 - `AccColumn` / `AccDecl` / `AccRule` — one column of an `#acc` declaration (a key column with a documentary type, or the single agg column naming a registry op); the declaration (`columns`, `aggIndex` — null for a boolean relation); an acc rule `body / head` (pre-expand body of matches and `=`, head atom with the agg column already unwrapped to the bare contribution term). See acc-ops.ts / acc.ts
 - `Tuple` — stored datum: `atom` plus interval endpoints `l`/`r`
 - `JsDef` / `JsRelDef` — user-defined `#js` function; one `#js-def` js-relation clause (mode-marked params + generator body, plans/v2-js-relations.md). `RuleAtom` gains the post-expand `JsIterate` variant: a js-relation match lowered to a generator enumeration (arg terms only — no head, no trailing id slot, no anchor effect), with `defIndex` naming the clause picked by `resolveJsModes`
@@ -81,7 +81,7 @@ The v2 parser for the flat-syntax language, in three stages: `lex` reads the cha
 - removed aggregation (`REMOVED_AGG`) — `#agg`/`#reactive` commands, a top-level `->` in any atom, `!(...)` sub-atom, `=` or exception LHS, an `aggcomp` (`[ … ]`) token and a `macroDef` (`#macro … :=`) token each fail with one migration message; the tokenizer still produces the last two so the error can name them
 - `{p t1..tn => e}` exception blocks — tokenized on `{`/`}`, split on top-level `=>`; LHS a single unmarked Symbol-headed atom, RHS a body fragment (no nested exception, no dot adjacency; may be empty = bare suppression); becomes a pre-expand `Exception` atom (plans/v2-exceptions.md)
 - `#def` commands — rule naming
-- `#acc name : col…` and `body / head` rules (plans/v2-acc-relations.md) — `parseAccDeclText` reads the columns (a Symbol is a key column's type; a bare `@op` or a group `(@op base)` is the one allowed agg column, validated against the acc-ops.ts registry; the `:` must be a standalone token). A standalone `/` (whitespace on both sides — `do/rest` stays a Symbol) tokenizes to a `slash` token, which `parseBodyItems` stops at (an error inside a group or an exception block); `parseProgram` then parses the head as a second body and `buildAccRule` assembles the `AccRule` — body restricted to matches and `=` after dot-desugaring, head exactly one unmarked, un-negated atom. `validateAccRule` runs after the loop (declaration order is free): head declared and of the declared arity, the agg column unwrapped from `(@op T)` / `()` to the contribution (checked against the op's `arity`). `#acc` names are disjoint from js and js-def names; auto-naming shares one counter with ordinary rules
+- `#acc name : col…` and `body / head` rules (plans/v2-acc-relations.md) — `parseAccDeclText` reads the columns (a Symbol is a key column's type; a bare `@op` or `js@name` or a group `(@op base)` / `(js@name base)` is the one allowed agg column, validated against the acc-ops.ts registry; the `:` must be a standalone token). A standalone `/` (whitespace on both sides — `do/rest` stays a Symbol) tokenizes to a `slash` token, which `parseBodyItems` stops at (an error inside a group or an exception block); `parseProgram` then parses the head as a second body and `buildAccRule` assembles the `AccRule` — body restricted to matches and `=` after dot-desugaring, head exactly one unmarked, un-negated atom. `validateAccRule` runs after the loop (declaration order is free): head declared and of the declared arity, the agg column unwrapped from `(@op T)` / `()` to the contribution (checked against the op's `arity`). `#acc` names are disjoint from js and js-def names; auto-naming shares one counter with ordinary rules
 - `#js-def name ±p1 .. ±pn { body }` — one js-relation clause (plans/v2-js-relations.md): unparenthesized signature with `+` (bound) / `-` (enumerated) mode marks, generator body collected with the `#js` one-liner/multi-line rules. Clauses accumulate per name in `Program.jsRels` (declaration order = selection priority); parse enforces same arity across a name's clauses, distinct mode vectors, and that js-relation names are disjoint from `#js` functions and `#acc` declarations — a js relation claims its name exclusively, since match sites never read the store
 
 # expand.ts
@@ -187,17 +187,38 @@ Schedule computations, not all logical moments. See `plans/v2-work-driven-schedu
 
 # acc-ops.ts
 
-The `#acc` op registry (plans/v2-acc-relations.md §2.2, §5.5). Every aggregation op is a commutative monoid `(M, ⊕, e)` with two maps — η (`inject`: one contribution → monoid element, the unit of the free commutative monoid on values, which is why contributions form a *bag*) and ρ (`readout`: monoid element → zero or more value terms, the one coercion from "a value per key" to "rows of a relation"):
+The `#acc` op registry (plans/v2-acc-relations.md §2.2, §5.5). Every aggregation op is a commutative monoid `(M, ⊕, e)` with two maps — η (`inject`: one contribution → monoid element, extended by folding over a *bag* of contributions) and ρ (`readout`: monoid element → zero or more value terms, the one coercion from "a value per key" to "rows of a relation"):
 
 | stage | `@sum` | `@count` | `@min` / `@min-int` | `@last` | `@arg-min` | boolean |
 |---|---|---|---|---|---|---|
 | η inject | a | 1 | a | {(t, a)} | {(a, n)} | true |
 | ⊕ combine | + | + | min | ∪, keep temporal maxima | ∪, keep minimal n | ∨ |
 | e identity | 0 | 0 | ∞ | ∅ | ∅ | false |
-| ρ readout | {s} | {n} | {v}; ∞ ↦ ∅ | the set | the set | true ↦ {()}; false ↦ ∅ |
+| ρ readout | {s} | {n} | {v}; ∞ ↦ ∅ | distinct values | the set | true ↦ {()}; false ↦ ∅ |
 | idempotent | no | no | yes | yes | yes | yes |
 
-Single- vs multi-valued is a property of ρ, not of the op; identities without a term read out as ∅; a keyless relation's zero row is `ρ(e)`; idempotence gives a semilattice, but recursive rules must also be monotone for least-fixpoint reasoning. One term representation per op: `@min-int` reads safe integer Symbols and normalizes their spelling, `@sum` reads numeric Symbols (the `sum` aggregator), `@count`/`@min`/`@arg-min` are Peano (`z` / `(s X)`, via `natValue`); η rejects the other spelling. **Adding an op**: (1) fill in a column of the table — if ⊕ is not commutative and associative it is a relation computed by an acc rule, not an op; pick one term representation; (2) add the entry to `ACC_OPS` — `AccOp` widens automatically and parse.ts/expand.ts read `arity` and `column`, so no parser change; `inject` throws on out-of-domain terms naming the term, `combine` keeps a canonical representative if the carrier admits several spellings, `readout` must not depend on combination order, `idempotent` must be truthful; (3) add samples to the law harness in `v2_acc.test.ts` (an entry without samples fails it); (4) add the op to the tutorial.
+**Why `@last` is a monoid.** Order timestamp–value pairs by strict time alone:
+`(t,v) ≺ (u,w)` iff `t < u`. Let `max(S)` discard strictly dominated pairs.
+The carrier consists of finite sets `A` with `max(A) = A` (antichains).
+Injection forms a singleton, `A ⊕ B = max(A ∪ B)`, and `∅` is the identity.
+This is commutative and idempotent. Every discarded pair lies below a retained
+maximum by finiteness, so by transitivity `max(max(A) ∪ B) = max(A ∪ B)`;
+both associations thus give `max(A ∪ B ∪ C)`. Ties at one moment and
+incomparable moments survive. Only ρ projects to `{v | (t,v) ∈ A}`. Neither
+projection nor retimestamping that output with the group join is part of ⊕;
+taking `@last` again after regrouping need not equal one flat `@last`.
+
+**User operators.** `#js-acc name { ... }` declares a JS factory. `compileAcc`
+compiles its source once (`compileJsAcc`); `foldRelation` instantiates it for
+one key and round. The JS carrier is private to that fold. `inject(value,
+moment, exact)` gets decoded data plus opaque, group-local handles. `before`
+compares moment handles strictly; returning an exact handle from `readout`
+forwards a term without JS coercion. Otherwise the usual JS term codec applies.
+The adapter deduplicates readout by term token. Factory declarations may follow
+uses; JS names are checked for collisions. See `data/v2/js-acc.t` and
+`src/tests/v2_js_acc.test.ts`.
+
+Single- vs multi-valued is a property of ρ, not of the op; identities without a term read out as ∅; a keyless relation's zero row is `ρ(e)`; idempotence gives a semilattice, but recursive rules must also be monotone for least-fixpoint reasoning. One term representation per op: `@min-int` reads safe integer Symbols and normalizes their spelling, `@sum` reads numeric Symbols (the `sum` aggregator), `@count`/`@min`/`@arg-min` are Peano (`z` / `(s X)`, via `natValue`); η rejects the other spelling. **Adding a native op**: (1) fill in a column of the table — if ⊕ is not commutative and associative it is a relation computed by an acc rule, not an op; pick one term representation; (2) add the entry to `ACC_OPS` — `AccOp` widens automatically and parse.ts/expand.ts read `arity` and `column`, so no parser change; `inject` throws on out-of-domain terms naming the term, `combine` keeps a canonical representative if the carrier admits several spellings, `readout` must not depend on combination order, `idempotent` must be truthful; (3) add samples to the law harness in `v2_acc.test.ts` (an entry without samples fails it); (4) add the op to the tutorial.
 
 **Key terms:**
 - `AccOpDef<M>` — `{ name, arity (0 | 1: does η take the head term?), column (rows carry a value column; false only for boolean), inject, identity, combine, readout, idempotent, internal? }`

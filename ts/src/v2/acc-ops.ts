@@ -15,7 +15,7 @@
 //   | η inject     | a    | 1      | a         | {(t, a)}                | {(a, n)}           | true             |
 //   | ⊕ combine    | +    | +      | min       | ∪, keep temporal maxima | ∪, keep minimal n  | ∨                |
 //   | e identity   | 0    | 0      | ∞         | ∅                       | ∅                  | false            |
-//   | ρ readout    | {s}  | {n}    | {v}; ∞↦∅  | the set                 | the set            | true↦{()}; f↦∅   |
+//   | ρ readout    | {s}  | {n}    | {v}; ∞↦∅  | distinct values         | the set            | true↦{()}; f↦∅   |
 //   | idempotent   | no   | no     | yes       | yes                     | yes                | yes              |
 //
 // Single- vs multi-valued is a property of ρ, not of the op: `@last` and
@@ -48,6 +48,7 @@
 import type { Term } from "./term.js";
 import { sym } from "./term.js";
 import { hashconsTerm, refTagOf } from "./hashcons.js";
+import { decodeTerm, encodeTerm } from "./js-values.js";
 import { getAggregator } from "./aggregators.js";
 import { lessEq, tokenOf, type Store } from "./store.js";
 
@@ -307,4 +308,75 @@ export function accOp(name: string, allowInternal = false): AccOpDef<unknown> | 
 // Hashcons a readout value so rows dedup by token.
 export function internValue(store: Store, t: Term): Term {
   return hashconsTerm(t, store.hash);
+}
+
+// #js-acc factories are compiled once per program, instantiated per group.
+// Carrier values never cross the Turn term boundary; only contributions and
+// readout do. Opaque handles preserve exact term identity and hide the store.
+interface JsMonoid {
+  identity: unknown;
+  inject(value: unknown, moment: symbol, exact: symbol): unknown;
+  combine(a: unknown, b: unknown): unknown;
+  readout(state: unknown): unknown[];
+  idempotent?: boolean;
+}
+
+export type JsAccFactory = (store: Store) => AccOpDef<unknown>;
+
+function termHandles(store: Store) {
+  const terms = new Map<symbol, Term>();
+  const handles = new Map<number, symbol>();
+  return {
+    get: (h: symbol) => terms.get(h),
+    intern(t: Term) {
+      const key = tokenOf(store, t);
+      const old = handles.get(key);
+      if (old !== undefined) return old;
+      const h = Symbol();
+      handles.set(key, h);
+      terms.set(h, t);
+      return h;
+    },
+  };
+}
+
+export function compileJsAcc(name: string, body: string): JsAccFactory {
+  let factory: (before: (a: symbol, b: symbol) => boolean) => JsMonoid;
+  try {
+    factory = new Function("before", `"use strict";\n${body}`) as typeof factory;
+  } catch (e) {
+    throw new Error(`#js-acc ${name}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return (store) => {
+    const moments = termHandles(store);
+    const values = termHandles(store);
+    const op = factory((a, b) => {
+      const x = moments.get(a), y = moments.get(b);
+      if (!x || !y) throw new Error("before expects two moments from this group");
+      return lessEq(store, x, y) && !lessEq(store, y, x);
+    });
+    if (!op || typeof op !== "object" || !("identity" in op) || typeof op.inject !== "function" ||
+        typeof op.combine !== "function" || typeof op.readout !== "function") {
+      throw new Error("expected { identity, inject, combine, readout }");
+    }
+    return {
+      name: `js@${name}`, arity: 1, column: true, idempotent: op.idempotent === true,
+      identity: op.identity,
+      inject(value, moment) {
+        return op.inject(decodeTerm(value, store.hash), moments.intern(moment), values.intern(value));
+      },
+      combine: (a, b) => op.combine(a, b),
+      readout(state) {
+        const out = op.readout(state);
+        if (!Array.isArray(out)) throw new Error("readout must return an array of values");
+        const distinct = new Map<number, Term>();
+        for (const v of out) {
+          const term = typeof v === "symbol" ? values.get(v) : internValue(store, encodeTerm(v));
+          if (!term) throw new Error("readout returned an unknown term handle");
+          distinct.set(tokenOf(store, term), term);
+        }
+        return [...distinct.values()];
+      },
+    };
+  };
 }
