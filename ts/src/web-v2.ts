@@ -180,6 +180,11 @@ let remoteRevision = "new";
 let draftRevision = "new";
 let canWrite = false;
 let permissionStatus = "Checking permissions…";
+const loginLink = document.createElement("a");
+loginLink.textContent = "Sign in with exe.dev";
+loginLink.style.color = "inherit";
+loginLink.target = "_top";
+let needsLogin = false;
 let saving = false;
 let storageFailed = false;
 let saveMessage = "";
@@ -231,6 +236,10 @@ function renderDraft(): void {
   if (saving) parts.push("Saving…");
   else if (saveMessage) parts.push(saveMessage);
   draftStatus.textContent = parts.join(" · ");
+  if (needsLogin && !canWrite) {
+    loginLink.href = `/__exe.dev/login?redirect=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
+    draftStatus.append(" · ", loginLink);
+  }
   draftStatus.classList.toggle("error", storageFailed || saveMessage === "Remote save failed");
 }
 
@@ -267,7 +276,8 @@ function restoreDraft(): void {
 function applyPermissions(access: { canWrite: boolean; needsLogin?: boolean }): void {
   if (typeof access.canWrite !== "boolean") throw new Error("Missing permission data");
   canWrite = access.canWrite;
-  permissionStatus = access.needsLogin ? "Remote read-only · not signed in" : "Remote read-only";
+  needsLogin = access.needsLogin === true;
+  permissionStatus = "Remote read-only";
 }
 
 let permissionRequest = 0;
@@ -283,6 +293,7 @@ async function refreshPermissions(): Promise<void> {
     if (request !== permissionRequest) return;
     console.warn(error);
     canWrite = false;
+    needsLogin = false;
     permissionStatus = "Permission check failed";
   }
   renderDraft();
