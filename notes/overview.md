@@ -1,3 +1,8 @@
+# v2: ahead-of-time compilation between user choices
+plan: plans/v2-aot.md
+
+- Investigation and experimental resumable dispatch compiler, not the production evaluator. Run `STEPS=50 node --import tsx src/scratch/v2-aot.ts` from `ts/` to compare every menu with a fresh v2 replay.
+
 # v2: work-driven scheduling for free-lattice time
 plan: plans/v2-work-driven-scheduler.md
 
