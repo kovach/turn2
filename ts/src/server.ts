@@ -89,9 +89,13 @@ const server = http.createServer(async (req, res) => {
   const method = req.method ?? "GET";
 
   const allowed = () => canWrite(mode, req.headers["x-exedev-email"]);
+  const permissions = async () => ({
+    canWrite: await allowed(),
+    needsLogin: mode === "exe-auth" && !req.headers["x-exedev-email"],
+  });
   if (pathname === "/api/permissions" && method === "GET") {
     res.setHeader("Cache-Control", "no-store");
-    sendJson(res, 200, { canWrite: await allowed() });
+    sendJson(res, 200, await permissions());
     return;
   }
 
@@ -173,10 +177,12 @@ const server = http.createServer(async (req, res) => {
     // a new file goes to data/v2; an existing one is written where it was found
     const filePath = findV2(name) ?? path.join(v2Dirs[0]!, name);
     if (method === "GET") {
+      res.setHeader("Cache-Control", "private, no-store");
+      const access = await permissions();
       try {
         const content = fs.readFileSync(filePath, "utf8");
-        sendJson(res, 200, { content, revision: revision(content) });
-      } catch { sendJson(res, 404, { error: "not found" }); }
+        sendJson(res, 200, { content, revision: revision(content), ...access });
+      } catch { sendJson(res, 404, { error: "not found", ...access }); }
       return;
     }
     if (method === "PUT") {

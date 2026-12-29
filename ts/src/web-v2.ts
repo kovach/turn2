@@ -179,6 +179,7 @@ let remoteText = "";
 let remoteRevision = "new";
 let draftRevision = "new";
 let canWrite = false;
+let permissionStatus = "Checking permissions…";
 let saving = false;
 let storageFailed = false;
 let saveMessage = "";
@@ -223,7 +224,7 @@ function renderDraft(): void {
   discardButton.hidden = !dirty;
   discardButton.disabled = saving;
   const parts = [];
-  if (!canWrite) parts.push("Remote read-only");
+  if (!canWrite) parts.push(permissionStatus);
   if (storageFailed) parts.push("Local storage unavailable");
   else if (dirty) parts.push("Saved locally");
   if (draftRevision !== remoteRevision) parts.push("Remote changed");
@@ -263,11 +264,27 @@ function restoreDraft(): void {
   renderDraft();
 }
 
+function applyPermissions(access: { canWrite: boolean; needsLogin?: boolean }): void {
+  if (typeof access.canWrite !== "boolean") throw new Error("Missing permission data");
+  canWrite = access.canWrite;
+  permissionStatus = access.needsLogin ? "Remote read-only · not signed in" : "Remote read-only";
+}
+
+let permissionRequest = 0;
 async function refreshPermissions(): Promise<void> {
+  const request = ++permissionRequest;
   try {
-    const res = await fetch("/api/permissions", { cache: "no-store" });
-    canWrite = res.ok && (await res.json()).canWrite === true;
-  } catch { canWrite = false; }
+    const res = await fetch("/api/permissions", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`Permission check: ${res.status}`);
+    const access = await res.json();
+    if (request !== permissionRequest) return;
+    applyPermissions(access);
+  } catch (error) {
+    if (request !== permissionRequest) return;
+    console.warn(error);
+    canWrite = false;
+    permissionStatus = "Permission check failed";
+  }
   renderDraft();
 }
 
@@ -1156,15 +1173,19 @@ async function bootstrap(): Promise<void> {
     sourceEl.readOnly = true;
     try {
       const res = await fetch(`/api/v2-file/${encodeURIComponent(name)}`, { cache: "no-store" });
+      if (!res.ok && res.status !== 404) throw new Error("Cannot load file");
+      const data = await res.json();
       if (res.ok) {
-        const { content, revision } = await res.json();
+        const { content, revision } = data;
         editor.value = content;
         remoteText = sourceEl.value;
         remoteRevision = revision;
-      } else if (res.status !== 404) throw new Error("Cannot load file");
+      }
       loadedFile = name;
+      if (typeof data.canWrite === "boolean") applyPermissions(data);
+      else void refreshPermissions();
       restoreDraft();
-      void refreshPermissions();
+      window.addEventListener("focus", refreshPermissions);
       window.setInterval(refreshPermissions, 60_000);
     } catch {
       draftStatus.textContent = "File unavailable · not saved";
