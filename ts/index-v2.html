@@ -104,6 +104,9 @@
     .workspace.editor-collapsed { grid-template-columns: 0 0 minmax(0, 1fr); }
     .workspace.editor-collapsed .editors,
     .workspace.editor-collapsed #splitter { display: none; }
+    .db-pane > .pane-label { flex-wrap: wrap; gap: 5px; }
+    .result-options { display: flex; flex-wrap: wrap; gap: 8px; color: var(--fg-mute); }
+    .result-options label { cursor: pointer; white-space: nowrap; }
     .db-pane .pane-label .label-left { display: flex; align-items: center; gap: 10px; }
     .display-pane .pane-label .label-left { display: flex; align-items: center; gap: 10px; }
     .display-pane.collapsed #display-help-btn { display: none; }
@@ -256,7 +259,11 @@
               <button type="button" class="db-view-btn hidden" id="db-view-tests" title="Scenario tests that use this file (server --v2-tests)">Tests</button>
             </span>
           </span>
-          <span><label style="font-size: 11px; color: #888;"><input type="checkbox" id="hide-internal" checked /> hide internal</label><label style="font-size: 11px; color: #888; margin-left: 8px;"><input type="checkbox" id="db-temporal" checked /> temporal</label></span>
+          <span class="result-options">
+            <label title="Run after each edit. When off, press Ctrl+Enter or ⌘Enter to run."><input type="checkbox" id="auto-run" /> auto-run</label>
+            <label><input type="checkbox" id="hide-internal" checked /> hide internal</label>
+            <label><input type="checkbox" id="db-temporal" checked /> temporal</label>
+          </span>
         </div>
         <div id="db" class="hidden"></div>
         <div id="timeline-inline"></div>

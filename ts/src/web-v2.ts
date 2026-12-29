@@ -465,7 +465,7 @@ function setStatus(text: string, isError: boolean): void {
   updateStale();
 }
 
-// Edits don't re-run the program; Ctrl+Enter does. While the text
+// In manual mode, Ctrl+Enter runs the edited program. While the text
 // differs from the one last run, `body.stale` puts color bars on the panes
 // and the status line says so; undoing back to that text clears it.
 let statusText = "";
@@ -1063,12 +1063,22 @@ document.addEventListener("keydown", (ev) => {
   void run();
 }, true);
 
+const autoRunEl = document.getElementById("auto-run") as HTMLInputElement;
+try { autoRunEl.checked = localStorage.getItem("v2-auto-run") === "true"; } catch { /* manual by default */ }
+autoRunEl.addEventListener("change", () => {
+  try { localStorage.setItem("v2-auto-run", String(autoRunEl.checked)); } catch { /* session only */ }
+  if (autoRunEl.checked && sourceEl.value !== lastRunText) void run();
+});
+
 sourceEl.addEventListener("input", () => {
-  updateStale();
-  scheduleRulesRefresh();
   if (playgroundMode) updatePlaygroundUrl();
   else { saveMessage = ""; storeDraft(); }
   updateCursorLine();
+  if (autoRunEl.checked) void run();
+  else {
+    updateStale();
+    scheduleRulesRefresh();
+  }
 });
 
 function updateCursorLine(): void {
